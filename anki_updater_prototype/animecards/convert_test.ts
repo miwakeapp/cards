@@ -5,6 +5,7 @@ import type { JMdictKana, JMdictWord } from "@scriptin/jmdict-simplified-types";
 import { preextractedJMDictEntry } from "data";
 import { buildSpellingIndex } from "card_resolution";
 import { convertAnimecardsNote } from "./convert.ts";
+import { markedSenseSelectionContext } from "./enrich.ts";
 import type { AnkiNoteInfo, SourceFieldMapping } from "./types.ts";
 
 const SOURCE_FIELDS: SourceFieldMapping = {
@@ -15,6 +16,60 @@ const SOURCE_FIELDS: SourceFieldMapping = {
   source: "Source",
   sourceURL: "Source URL",
 };
+
+Deno.test("restored cross-paragraph sentences remain inside sense-selection evidence", async () => {
+  // 『思考の整理学』: the original one-paragraph excerpt omits the start of this sentence.
+  const entry = await preextractedJMDictEntry("1910190");
+  const entries = new Map([[entry.id, entry]]);
+  const paragraphs = [
+    "よくわからないときにも、ぶっつけに、",
+    "「さっぱりわかりませんね」",
+    "などと水をかけるのは禁物である。",
+    "「ずいぶん難しそうですが、でも、何だかおもしろそうではありませんか」",
+  ].map((html, index) => ({ html, plainText: html, index, document: "test.xhtml" }));
+  const result = await convertAnimecardsNote(
+    makeNote({
+      Word: "水をかける",
+      Sentence: "などと水をかけるのは禁物である。",
+      Glossary: '<a href="https://jitendex.org/?q=1910190">definition</a>',
+      Reading: "みずをかける",
+      Source: "思考の整理学",
+    }),
+    {
+      sourceModel: "Animecards",
+      targetModel: "Miwake",
+      sourceFields: SOURCE_FIELDS,
+      entries,
+      spellingIndex: buildSpellingIndex(entries.values()),
+      includeMultipleSenses: true,
+      epubSourceCorpus: {
+        sources: [{ name: "思考の整理学", documents: [], paragraphs }],
+      },
+      contextOverride: {
+        html: paragraphs.slice(0, 3).map(({ html }) => `<p>${html}</p>`).join("\n\n"),
+        resolution: { status: "restored", method: "exact" },
+        sourceResolution: {
+          name: "思考の整理学",
+          method: "source-field",
+          url: null,
+          urlIsPublic: false,
+        },
+      },
+    },
+  );
+
+  assert(result.candidate, JSON.stringify(result.skipped));
+  assertEquals(
+    result.candidate.senseSelectionContext,
+    paragraphs.map(({ plainText }) => plainText).join("\n\n"),
+  );
+  assertEquals(
+    await markedSenseSelectionContext(result.candidate, ["exp", "v1"]),
+    "よくわからないときにも、ぶっつけに、\n\n「さっぱりわかりませんね」\n\n" +
+      "などと<mark>水をかける</mark>のは禁物である。\n\n" +
+      "「ずいぶん難しそうですが、でも、何だかおもしろそうではありませんか」",
+  );
+});
 
 function makeWord(options: {
   id?: string;

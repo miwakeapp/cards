@@ -77,6 +77,7 @@ export const ANIMECARDS_CONVERTER_TEST_IDS: ReadonlySet<string> = new Set([
   "1565480", // 嗅ぐ
   "1578610", // 後々, あとあと
   "1597200", // 頼る
+  "1910190", // 水をかける, restored sentence spanning three paragraphs
   "2188630", // 見当もつかない
   "2548280", // のしのしと歩く
   "2841372", // 後々, のちのち

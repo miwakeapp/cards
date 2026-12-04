@@ -562,9 +562,18 @@ export async function convertAnimecardsNote(
   if (options.epubSourceCorpus !== undefined && sourceResolution.name !== null) {
     senseSelectionEPUBMatch = findUniqueEPUBContext(
       options.epubSourceCorpus,
-      originalContextHTML,
+      contextHTML,
       sourceResolution.name,
     );
+    // A restored sentence can span more paragraphs than the original excerpt's evidence window.
+    // Anchor its evidence to the restored span; elided contexts may only match via the excerpt.
+    if (senseSelectionEPUBMatch === null && options.contextOverride !== undefined) {
+      senseSelectionEPUBMatch = findUniqueEPUBContext(
+        options.epubSourceCorpus,
+        originalContextHTML,
+        sourceResolution.name,
+      );
+    }
     const analysis = analyzeEPUBContext(
       options.epubSourceCorpus,
       originalContextHTML,
