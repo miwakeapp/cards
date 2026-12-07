@@ -17,7 +17,7 @@
     "build:jmdict:readings": "deno run --allow-read=./generated/jmdict_eng.json --allow-write=./generated/jmdict_readings.json scripts/build/jmdict_readings.ts",
     "build:jmdict:tags": "deno run --allow-read=./generated/jmdict_eng.json --allow-write=./resources/jmdict/tags.json scripts/build/jmdict_tags.ts",
     "build:jmdict:furigana-fixture": {
-      "command": "deno run --allow-read=./generated/jmdict_furigana.json --allow-write=./test/fixtures/jmdict_furigana.json scripts/build/jmdict_furigana_fixture.ts"
+      "command": "deno run --allow-read=./generated/precise_furigana_anki.json --allow-write=./test/fixtures/jmdict_furigana.json scripts/build/jmdict_furigana_fixture.ts"
     },
     "build:jmdict": {
       "dependencies": [

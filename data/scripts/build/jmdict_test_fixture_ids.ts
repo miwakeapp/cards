@@ -23,7 +23,8 @@ export const FURIGANA_TEST_IDS: ReadonlySet<string> = new Set([
   "1080510", // テレビ
   "1000100", // ＡＢＣ順
   "1000110", // ＣＤプレーヤー
-  "1032910", // ＯＢ, JMDict reading includes a separator omitted by Lorenzi
+  "1000200", // あ・うんの呼吸, literal punctuation omitted in the JMDict reading
+  "1032910", // ＯＢ, readings with and without a middle dot
   "1427810", // 張子のトラ, literal kana differs in script from JMDict reading
   "2195830", // ドン引き, canonical and search-only readings differ in kana script
   "2238240", // アクの強い, literal kana differs in script from JMDict reading

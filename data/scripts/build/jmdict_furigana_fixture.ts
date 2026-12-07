@@ -6,10 +6,11 @@ import { FURIGANA_FIXTURE_IDS } from "./jmdict_test_fixture_ids.ts";
 const dataDirectory = path.resolve(import.meta.dirname!, "../..");
 const fixturePath = path.join(dataDirectory, "test", "fixtures", "jmdict_furigana.json");
 
-// Keep one known-good upstream record out of the fixture so `card_creator` can test how it handles
-// genuinely unavailable placement data without depending on an accidental upstream omission.
+// Exercise missing placement and the single-kanji and gikun fallbacks in `card_creator`.
 const OMITTED_KEYS = new Set([
   "1205330|恰好悪い|かっこわるい",
+  "1322660|社|やしろ",
+  "1576750|黄昏|たそがれ",
 ]);
 
 const furigana = JSON.parse(

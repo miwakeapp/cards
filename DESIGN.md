@@ -259,11 +259,9 @@ The **Reading** field contains every reading that the user should accept for the
 
 Sometimes the source states a reading explicitly with furigana—for example, books often annotate rare kanji. More often the source text is unannotated. Deterministic restrictions, including senses' `appliesToKana` and readings' `appliesToKanji`, narrow the candidates first; entry metadata, the selected meaning, register, surrounding words, frequency evidence, AI ✨, or user review can then justify accepting one reading or a set.
 
-Once we have the front recognition target and its accepted readings, precise furigana placement is done independently for each spelling/reading pair using the [Lorenzi's Jisho](https://jisho.hlorenzi.com/) furigana file. The resulting association of furigana over the correct kanji helps the user reinforce kanji readings organically, over the course of many reviews.
+Once we have the front recognition target and its accepted readings, we look up each exact JMDict entry, spelling, and reading in [Precise Furigana](https://github.com/miwakeapp/precise-furigana). Its segments tell us which text stays literal and which character or group of characters gets a ruby annotation. For example, 大人買い is written `大人[おとな] 買[が]い` in the Anki Reading field.
 
-Using the [JmdictFurigana project](https://github.com/Doublevil/JmdictFurigana) was considered, but some quick smoke-testing revealed [it's missing at least one obvious case](https://github.com/Doublevil/JmdictFurigana/issues/25), so I lost confidence in the project.
-
-Furigana placement involves lookups in large data tables. The current design pre-computes a ~60 MiB JSON file, loads it lazily the first time a kanji reading is formatted, and retains it in memory for fast subsequent lookups. This avoids the cost for consumers that never format readings, but adds about a second to the first lookup and retains the full table afterward. If I want to optimize this in the future, we can consider strategies like sharding by JMDict ID prefix or similar.
+The downloader converts the release to a local JSON lookup of Anki-formatted readings. Card creation loads the lookup on the first request for furigana and reuses it for subsequent cards.
 
 ### Anki templates
 
