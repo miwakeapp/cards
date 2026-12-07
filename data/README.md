@@ -14,7 +14,7 @@ deno task --cwd data update:jmdict
 
 `update:jmdict` refreshes the independent JMDict and furigana sources, then runs `build:jmdict`. The build refreshes the selected entries and tag descriptions, records the source revision in `resources/jmdict/snapshot.json`, builds the compact runtime spelling-to-readings index, and reduces the full furigana data to the relevant test records. Run `build:jmdict` directly to rebuild from existing local inputs. Commit the resulting checked-in resource changes together.
 
-The JMDict snapshot is derived from [jmdict-simplified](https://github.com/scriptin/jmdict-simplified), which packages the Electronic Dictionary Research and Development Group's JMDict data under the [Creative Commons Attribution-ShareAlike 4.0 license](https://github.com/scriptin/jmdict-simplified/blob/master/LICENSE.txt). The small checked-in furigana fixture is extracted from [Lorenzi's Jisho](https://jisho.hlorenzi.com/); the full download remains local.
+The JMDict snapshot is derived from [jmdict-simplified](https://github.com/scriptin/jmdict-simplified), which packages the Electronic Dictionary Research and Development Group's JMDict data under the [Creative Commons Attribution-ShareAlike 4.0 license](https://github.com/scriptin/jmdict-simplified/blob/master/LICENSE.txt). The checked-in furigana fixture is a subset of [Precise Furigana](https://github.com/miwakeapp/precise-furigana) converted to Anki bracket notation. It is distributed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) with the [upstream attributions](./test/fixtures/precise-furigana-NOTICE.md).
 
 ## Rarity resources
 
@@ -44,9 +44,11 @@ The downloader discovers grammar points through Bunpro's sitemap and reads their
 
 ## Runtime resource manifest
 
-The installed furigana resource is recorded in `generated/manifest.json`, including its source, retrieval time, HTTP validators, entry count, and conversion format. JMDict carries its own version header, while `resources/jmdict/snapshot.json` records the provenance of the small checked-in test subset.
+The installed furigana resource is recorded in `generated/manifest.json`, including its Precise Furigana release version, source JMDict date, retrieval time, HTTP validators, entry count, and conversion format. JMDict carries its own version header, while `resources/jmdict/snapshot.json` records the provenance of the small checked-in test subset.
 
-The furigana updater makes a conditional request using the installed ETag and Last-Modified value, then parses and validates any new UTF-8 candidate before atomically replacing the active lookup. It rejects oversized input, unsafe markup or control characters, malformed data, conflicting duplicate records, and unexpectedly large semantic changes. Any failure stops the updater; use `--offline` explicitly to skip the update check.
+The furigana updater requests the [latest release ZIP](https://github.com/miwakeapp/precise-furigana/releases/latest/download/precise-furigana.zip) using the installed ETag and Last-Modified value. It validates `precise-furigana.json` and converts its segments to Anki text keyed by the exact JMDict ID, spelling, and reading before replacing `generated/precise_furigana_anki.json`. It rejects oversized input, unsafe markup or control characters, malformed data, conflicting duplicate records, and unexpectedly large semantic changes.
+
+Run `deno task --cwd data download:furigana` once to migrate an existing checkout. After the initial download, `--offline` uses the installed Precise Furigana data.
 
 Use `--accept-large-change` only after inspecting an upstream delta that intentionally exceeds the guardrail. Changes to existing cards still pass through `card_updater` review before Anki is modified.
 
@@ -54,4 +56,4 @@ Use `--accept-large-change` only after inspecting an upstream delta that intenti
 
 All project ZIP downloads use [`fflate`](https://github.com/101arrowz/fflate). We originally used [`@quentinadam/zip` 0.1.17](https://jsr.io/@quentinadam/zip/0.1.17/src/zip.ts), but it rejected the valid NWJC surface 1-gram archive before decompression. Its reader asserts that the ZIP local-header and central-directory extra fields are byte-for-byte identical; the ZIP format permits them to differ, and the NWJC archive stores different timestamp metadata in the two locations. Standard ZIP tooling and `fflate` both validate and extract the archive successfully.
 
-Using one extractor for NWJC, BCCWJ, and JMDict avoids retaining a second ZIP implementation with this known compatibility limitation.
+Using one extractor for NWJC, BCCWJ, JMDict, and Precise Furigana avoids retaining a second ZIP implementation with this known compatibility limitation.

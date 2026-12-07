@@ -1,0 +1,75 @@
+{
+  "id": "1000200",
+  "kanji": [
+    {
+      "common": false,
+      "text": "阿吽の呼吸",
+      "tags": []
+    },
+    {
+      "common": false,
+      "text": "あうんの呼吸",
+      "tags": []
+    },
+    {
+      "common": false,
+      "text": "あ・うんの呼吸",
+      "tags": [
+        "sK"
+      ]
+    }
+  ],
+  "kana": [
+    {
+      "common": false,
+      "text": "あうんのこきゅう",
+      "tags": [],
+      "appliesToKanji": [
+        "*"
+      ]
+    }
+  ],
+  "sense": [
+    {
+      "partOfSpeech": [
+        "exp",
+        "n"
+      ],
+      "appliesToKanji": [
+        "*"
+      ],
+      "appliesToKana": [
+        "*"
+      ],
+      "related": [],
+      "antonym": [],
+      "field": [],
+      "dialect": [],
+      "misc": [
+        "id"
+      ],
+      "info": [],
+      "languageSource": [],
+      "gloss": [
+        {
+          "lang": "eng",
+          "gender": null,
+          "type": null,
+          "text": "the harmonizing, mentally and physically, of two parties engaged in an activity"
+        },
+        {
+          "lang": "eng",
+          "gender": null,
+          "type": null,
+          "text": "singing from the same hymn-sheet"
+        },
+        {
+          "lang": "eng",
+          "gender": null,
+          "type": null,
+          "text": "dancing to the same beat"
+        }
+      ]
+    }
+  ]
+}

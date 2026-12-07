@@ -3,10 +3,14 @@ import { resourcePaths } from "./resource_paths.ts";
 
 /** Installed identity, HTTP validators, and statistics for the furigana artifact. */
 export interface FuriganaResourceRecord {
-  /** Mutable upstream text URL. */
+  /** Upstream download URL. */
   sourceURL: string;
   /** Filename below `data/generated`. */
   artifact: string;
+  /** Precise Furigana release version, when known. */
+  version?: string;
+  /** Source dictionary date reported by Precise Furigana, when known. */
+  jmdictDate?: string;
   /** Time the artifact was installed or first inventoried. */
   fetchedAt: string;
   /** Upstream HTTP entity tag, when supplied. */

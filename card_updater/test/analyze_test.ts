@@ -194,6 +194,25 @@ Deno.test("analyzeCard: recovers exact JMDict readings from mixed-script display
   assertEquals(card.acceptedKanaReadings, ["はりこのとら"]);
 });
 
+Deno.test("analyzeCard: recovers the reading when literal text includes silent punctuation", async () => {
+  const word = await preextractedJMDictEntry("1000200");
+  const note = makeNote({
+    key: "あ・うんの呼吸 | 1000200",
+    reading: "あ・うんの 呼[こ] 吸[きゅう]",
+    dictionary: renderDictionary(word),
+  });
+  const card = await analyzeCard(note, entriesById(word));
+  assertEquals(card.verdict, "unchanged");
+  assertEquals(card.acceptedKanaReadings, ["あうんのこきゅう"]);
+
+  const explicit = makeNote({
+    key: "あ・うんの呼吸 | 1000200",
+    reading: "あ・うんの呼吸[あ・うんのこきゅう]",
+    dictionary: renderDictionary(word),
+  });
+  assertEquals((await analyzeCard(explicit, entriesById(word))).reason, "invalid-reading");
+});
+
 Deno.test("analyzeCard: accepts an exact nokanji reading for the Key spelling", async () => {
   const word = makeWord({
     kanji: ["糞"],

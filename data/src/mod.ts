@@ -7,7 +7,7 @@ import type { JMDictReadings } from "./jmdict_readings.ts";
 import { jmdictReadingsCache } from "./jmdict_readings_cache.ts";
 import type { JMDictWord } from "./jmdict_types.ts";
 import type { FuriganaData } from "./furigana_import.ts";
-import { furiganaKey, normalizedFuriganaKey } from "./furigana_key.ts";
+import { furiganaKey } from "./furigana_key.ts";
 import { resourcePaths } from "./resource_paths.ts";
 
 export type { JMDictWord } from "./jmdict_types.ts";
@@ -48,21 +48,14 @@ function loadJMDictFurigana(): Promise<FuriganaData> {
   return furiganaCache.promise;
 }
 
-/**
- * Returns precisely placed Anki furigana for a JMDict spelling and reading, when available.
- *
- * Exact upstream keys take precedence. The fallback accounts only for kana-script differences and
- * orthographic separators ignored by Lorenzi's matcher; callers remain responsible for selecting
- * an exact reading from JMDict.
- */
+/** Returns precisely placed Anki furigana for an exact JMDict entry, spelling and reading. */
 export async function jmdictFuriganaFor(
   jmdictId: string,
   spelling: string,
   reading: string,
 ): Promise<string | undefined> {
   const furigana = await loadJMDictFurigana();
-  return furigana[furiganaKey(jmdictId, spelling, reading)] ??
-    furigana[normalizedFuriganaKey(jmdictId, spelling, reading)];
+  return furigana[furiganaKey(jmdictId, spelling, reading)];
 }
 
 /**

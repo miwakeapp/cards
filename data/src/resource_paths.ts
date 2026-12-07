@@ -10,7 +10,7 @@ export const resourcePaths = {
   runtimeManifest: join(generatedDirectory, "manifest.json"),
   jmdict: join(generatedDirectory, "jmdict_eng.json"),
   jmdictReadings: join(generatedDirectory, "jmdict_readings.json"),
-  jmdictFurigana: join(generatedDirectory, "jmdict_furigana.json"),
+  jmdictFurigana: join(generatedDirectory, "precise_furigana_anki.json"),
   rarityDatabase: join(generatedDirectory, "rarity.sqlite3"),
   bunproExamples: join(generatedDirectory, "bunpro_examples.json"),
   nwjcSurface1Gram: join(generatedDirectory, "nwjc", "NWJC-surface-1gram.txt"),

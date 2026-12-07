@@ -1,114 +1,93 @@
-import { furiganaKey, normalizedFuriganaKey } from "./furigana_key.ts";
+import { toHiragana } from "japanese_text";
+import { furiganaKey } from "./furigana_key.ts";
 
 /** Generated lookup whose values contain precisely placed Anki furigana. */
 export type FuriganaData = Record<string, string>;
 
-interface Segment {
-  base: string;
-  reading: string;
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-interface SourceRow {
-  id: string;
-  word: string;
-  reading: string;
-  segments: Segment[];
+function isSafeText(value: unknown): value is string {
+  return typeof value === "string" && value !== "" && !/[\p{Cc}\s<>\[\]|]/u.test(value);
 }
 
-function containsUnsafeSourceCharacter(text: string): boolean {
-  return [...text].some((character) => {
-    const codePoint = character.codePointAt(0)!;
-    return "<>[]|".includes(character) || codePoint <= 0x1F || codePoint === 0x7F;
-  });
+// Precise Furigana leaves equivalent kana scripts and silent punctuation in literal segments.
+function pronouncedKana(text: string): string {
+  return toHiragana(text.normalize("NFKC")).replace(/[^\p{Script=Hiragana}ー]/gu, "");
 }
 
-function parseSourceRow(line: string, lineNumber: number): SourceRow {
-  const parts = line.split(";");
-  if (parts.length !== 3) {
-    throw new Error(`Invalid furigana data on line ${lineNumber}: ${line}`);
+function toAnkiFormat(spelling: string, reading: string, segments: unknown): string {
+  if (!Array.isArray(segments) || segments.length === 0) {
+    throw new Error(`Missing furigana segments for ${spelling}`);
   }
 
-  const [id, dottedWord, dottedReading] = parts;
-  if (!/^\d+$/u.test(id)) {
-    throw new Error(`Invalid JMDict ID on line ${lineNumber}: ${id}`);
-  }
-  if (
-    containsUnsafeSourceCharacter(dottedWord) ||
-    containsUnsafeSourceCharacter(dottedReading)
-  ) {
-    throw new Error(`Unsafe furigana data on line ${lineNumber}: ${line}`);
-  }
-  const bases = dottedWord.split(".");
-  const readings = dottedReading.split(".");
-  if (bases.length !== readings.length) {
-    throw new Error(
-      `Mismatched furigana segments on line ${lineNumber}: ${dottedWord} / ${dottedReading}`,
-    );
-  }
-
-  const word = bases.join("");
-  const reading = readings.join("");
-  if (word === "" || reading === "") {
-    throw new Error(`Empty word or reading on line ${lineNumber}: ${line}`);
-  }
-
-  return {
-    id,
-    word,
-    reading,
-    segments: bases.map((base, index) => ({ base, reading: readings[index] })),
-  };
-}
-
-function toAnkiFormat(segments: readonly Segment[]): string {
-  const word = segments.map(({ base }) => base).join("");
-  const reading = segments.map((segment) => segment.reading).join("");
-  if (segments.some(({ base, reading }) => base === "" || reading === "")) {
-    return `${word}[${reading}]`;
-  }
-
-  let result = "";
-  for (const { base, reading } of segments) {
-    if (base === reading) {
-      result += base;
+  let surface = "";
+  let pronunciation = "";
+  let formatted = "";
+  for (const segment of segments) {
+    if (isSafeText(segment)) {
+      surface += segment;
+      pronunciation += segment;
+      formatted += segment;
+    } else if (
+      Array.isArray(segment) && segment.length === 2 &&
+      isSafeText(segment[0]) && isSafeText(segment[1])
+    ) {
+      const [base, ruby] = segment;
+      surface += base;
+      pronunciation += ruby;
+      formatted += `${formatted === "" ? "" : " "}${base}[${ruby}]`;
     } else {
-      result += `${result === "" ? "" : " "}${base}[${reading}]`;
+      throw new Error(`Invalid furigana segment for ${spelling}`);
     }
   }
-  return result;
+  if (surface !== spelling) {
+    throw new Error(`Furigana segments spell ${surface}, expected ${spelling}`);
+  }
+  if (pronunciation !== reading && pronouncedKana(pronunciation) !== pronouncedKana(reading)) {
+    throw new Error(`Furigana segments read ${pronunciation}, expected ${reading}`);
+  }
+  return formatted;
 }
 
-/** Builds Miwake Cards' furigana lookup from Lorenzi's Jisho output. */
-export function importFurigana(source: string): FuriganaData {
-  const data: Record<string, string> = {};
-  const normalizedAliases = new Map<string, string | null>();
-  for (const [index, line] of source.split("\n").entries()) {
-    if (line === "" || line.startsWith("#")) continue;
-
-    const row = parseSourceRow(line, index + 1);
-    const key = furiganaKey(row.id, row.word, row.reading);
-    const formatted = toAnkiFormat(row.segments);
-    const existing = data[key];
-    if (existing !== undefined && existing !== formatted) {
-      throw new Error(`Conflicting furigana rows for ${key}`);
-    }
-    data[key] = formatted;
-
-    const normalizedKey = normalizedFuriganaKey(row.id, row.word, row.reading);
-    if (normalizedKey !== key) {
-      const existingAlias = normalizedAliases.get(normalizedKey);
-      normalizedAliases.set(
-        normalizedKey,
-        existingAlias === undefined || existingAlias === formatted ? formatted : null,
-      );
-    }
+/** Builds the exact Anki lookup from a Precise Furigana release database. */
+export function importFurigana(source: string): {
+  data: FuriganaData;
+  version: string;
+  jmdictDate: string;
+} {
+  const database: unknown = JSON.parse(source);
+  if (!isObject(database) || database.schemaVersion !== 1) {
+    throw new Error("Unsupported Precise Furigana schema version.");
+  }
+  const { version, jmdictDate, entries } = database;
+  if (
+    typeof version !== "string" || !/^1\.\d{8}\.\d+$/u.test(version) ||
+    typeof jmdictDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/u.test(jmdictDate) ||
+    !isObject(entries)
+  ) {
+    throw new Error("Invalid Precise Furigana database.");
   }
 
-  for (const [key, formatted] of normalizedAliases) {
-    if (formatted !== null && data[key] === undefined) {
+  const data: FuriganaData = {};
+  for (const [id, records] of Object.entries(entries)) {
+    if (!/^\d+$/u.test(id) || !Array.isArray(records) || records.length === 0) {
+      throw new Error(`Invalid furigana entry ${id}`);
+    }
+    for (const record of records) {
+      if (!isObject(record) || !isSafeText(record.spelling) || !isSafeText(record.reading)) {
+        throw new Error(`Invalid furigana record in entry ${id}`);
+      }
+      // Literal segments preserve the spelling's script and punctuation, which can differ from
+      // the reading. Use the release's exact reading as the key.
+      const key = furiganaKey(id, record.spelling, record.reading);
+      const formatted = toAnkiFormat(record.spelling, record.reading, record.segments);
+      if (data[key] !== undefined && data[key] !== formatted) {
+        throw new Error(`Conflicting furigana records for ${key}`);
+      }
       data[key] = formatted;
     }
   }
-
-  return data;
+  return { data, version, jmdictDate };
 }

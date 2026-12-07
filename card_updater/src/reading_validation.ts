@@ -1,4 +1,5 @@
 import type { JMdictWord } from "@scriptin/jmdict-simplified-types";
+import { jmdictFuriganaFor } from "data";
 import type { AcceptedJMDictUsage } from "card_creator";
 import { resolveAcceptedReadingsForAnki } from "card_creator/accepted-reading";
 import type { Key } from "card_model/keys";
@@ -52,17 +53,39 @@ function matchesReadingFragments(
   return offset === candidate.length;
 }
 
-function jmdictReadingForDisplay(
+async function jmdictReadingForDisplay(
   alternative: ParsedCardReadingAlternative,
-  readings: ReadonlySet<string>,
-): string {
+  entries: readonly JMdictWord[],
+  spelling: string,
+): Promise<string> {
+  const readings = new Set(entries.flatMap((entry) => entry.kana.map(({ text }) => text)));
   if (readings.has(alternative.kanaReading)) return alternative.kanaReading;
 
-  const candidates = [...readings].filter((reading) =>
-    matchesReadingFragments(reading, alternative.fragments)
+  const candidates = new Set(
+    [...readings].filter((reading) => matchesReadingFragments(reading, alternative.fragments)),
   );
-  if (candidates.length === 1) return candidates[0];
-  if (candidates.length === 0) {
+  // Precise Furigana can leave silent punctuation in literal text, as in あ・うんの呼吸.
+  // Match those displays against the actual placement for each candidate reading.
+  if (candidates.size === 0) {
+    for (const entry of entries) {
+      for (const { text } of entry.kana) {
+        const formatted = await jmdictFuriganaFor(entry.id, spelling, text);
+        if (formatted === undefined) continue;
+        const fragments = readingFragmentsForAnkiFuriganaSurfaceSubstring(formatted, spelling);
+        if (
+          fragments?.length === alternative.fragments.length &&
+          fragments.every(({ literal, text }, index) =>
+            literal === alternative.fragments[index].literal &&
+            text === alternative.fragments[index].text
+          )
+        ) {
+          candidates.add(text);
+        }
+      }
+    }
+  }
+  if (candidates.size === 1) return [...candidates][0];
+  if (candidates.size === 0) {
     throw new Error(
       `Reading alternative ${JSON.stringify(alternative.formatted)} does not identify an exact ` +
         "JMDict reading.",
@@ -70,7 +93,7 @@ function jmdictReadingForDisplay(
   }
   throw new Error(
     `Reading alternative ${JSON.stringify(alternative.formatted)} is ambiguous between exact ` +
-      `JMDict readings ${JSON.stringify(candidates)}.`,
+      `JMDict readings ${JSON.stringify([...candidates])}.`,
   );
 }
 
@@ -202,11 +225,10 @@ export async function validateCardReading(
   let acceptedKanaReadings: readonly string[];
   let formattedVariants: readonly string[] | null;
   try {
-    const jmdictReadings = new Set(
-      resolvedEntries.flatMap((entry) => entry.kana.map(({ text }) => text)),
-    );
-    requestedKanaReadings = parsedReadings.map((alternative) =>
-      jmdictReadingForDisplay(alternative, jmdictReadings)
+    requestedKanaReadings = await Promise.all(
+      parsedReadings.map((alternative) =>
+        jmdictReadingForDisplay(alternative, resolvedEntries, key.spelling)
+      ),
     ) as [string, ...string[]];
     const resolved = await resolveAcceptedReadingsForAnki({
       recognitionTarget: key.spelling,

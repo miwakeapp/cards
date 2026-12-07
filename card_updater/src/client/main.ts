@@ -763,7 +763,8 @@ function renderHeader(): void {
 
   const jmdictDate = meta.jmdict.current.dictDate;
   const furiganaResource = meta.furigana.current;
-  const furiganaDate = sourceDate(furiganaResource.lastModified ?? furiganaResource.fetchedAt);
+  const furiganaDate = furiganaResource.jmdictDate ??
+    sourceDate(furiganaResource.lastModified ?? furiganaResource.fetchedAt);
   const brandSub = element("brandSub");
   brandSub.textContent =
     `${ankiHeaderLabel()} · ${meta.counts.unchanged.toLocaleString()} no updates needed · ` +
@@ -776,6 +777,7 @@ function renderHeader(): void {
     `JMDict date: ${jmdictDate} (${meta.jmdict.action})\n` +
     `Furigana date: ${furiganaDate}; ${furiganaResource.entryCount.toLocaleString()} records, ` +
     `format ${furiganaResource.formatVersion} (${meta.furigana.action})` +
+    (furiganaResource.version ? `\nPrecise Furigana release: ${furiganaResource.version}` : "") +
     (furiganaResource.lastModified
       ? `\nFurigana source modified: ${furiganaResource.lastModified}`
       : "");

@@ -66,4 +66,4 @@ The repository uses the same artifact boundaries in each maintained package:
 - `resources/` contains intentionally checked-in runtime or sample data, including data derived by a documented refresh task.
 - `test/fixtures/` contains checked-in data used only by tests.
 
-The full JMDict, Lorenzi's Jisho furigana segmentation data, NWJC, and BCCWJ inputs are local resources. Clean checkouts and CI use a small checked-in JMDict subset, so ordinary tests and builds do not require downloading the full datasets. See the [`data` package](./data/) for setup and provenance.
+The full JMDict, Precise Furigana, NWJC, and BCCWJ inputs are local resources. Clean checkouts and CI use a small checked-in JMDict subset, so ordinary tests and builds do not require downloading the full datasets. See the [`data` package](./data/) for setup and provenance.
