@@ -242,12 +242,12 @@ del {
     background: #17603c;
   }
 
-  & .p-accept {
-    background: #2f9e68;
+  & .p-staged {
+    background: var(--accent);
   }
 
-  & .p-ai {
-    background: #9a7ae0;
+  & .p-failed {
+    background: var(--bad);
   }
 
   & .p-hold {
@@ -581,7 +581,11 @@ section[id] {
   cursor: pointer;
   transition: border-color 0.12s, background 0.12s;
 
-  &:hover {
+  &:has(input:disabled) {
+    cursor: default;
+  }
+
+  &:not(:has(input:disabled)):hover {
     border-color: var(--line-strong);
     background: var(--panel-soft);
   }
@@ -765,6 +769,19 @@ section[id] {
 
 /* ---------- queue rows ---------- */
 
+#applyFailures {
+  background: var(--bad-soft);
+  color: var(--bad);
+  border-radius: 10px;
+  padding: 12px 16px;
+  overflow-wrap: anywhere;
+
+  & button {
+    margin-top: 6px;
+    color: inherit;
+  }
+}
+
 .queue {
   margin-top: 14px;
   display: grid;
@@ -773,7 +790,7 @@ section[id] {
 
 .queue-row {
   display: grid;
-  grid-template-columns: 20px minmax(110px, auto) 1fr auto;
+  grid-template-columns: 82px minmax(110px, auto) 1fr auto;
   align-items: center;
   gap: 12px;
   border: 1px solid var(--line);
@@ -796,9 +813,8 @@ section[id] {
     opacity: 0.72;
   }
 
-  & .q-state {
-    font-size: 14px;
-    text-align: center;
+  & .chip {
+    justify-self: start;
   }
 
   & .q-word {
@@ -878,7 +894,7 @@ section[id] {
 
 .row-main {
   display: grid;
-  grid-template-columns: 30px minmax(130px, auto) 1fr auto auto;
+  grid-template-columns: 72px minmax(130px, auto) 1fr auto auto;
   align-items: center;
   gap: 12px;
   padding: 8px 12px;
@@ -887,26 +903,11 @@ section[id] {
 }
 
 .state-toggle {
-  width: 22px;
-  height: 22px;
-  min-height: 22px;
-  border-radius: 99px;
+  justify-self: start;
   padding: 0;
-  display: grid;
-  place-items: center;
-  font-size: 12px;
-  border: 1.5px solid var(--line-strong);
-  background: var(--panel);
-
-  .row:not(.held) & {
-    background: #2f9e68;
-    border-color: #2f9e68;
-    color: #fff;
-  }
-
-  .row.held & {
-    color: transparent;
-  }
+  background: none;
+  border: none;
+  opacity: 1;
 }
 
 .row-word {
@@ -1470,7 +1471,7 @@ footer {
   }
 
   .row-main {
-    grid-template-columns: 30px 1fr auto;
+    grid-template-columns: 72px 1fr auto auto;
   }
 
   .exception-row .row-main {

@@ -1,6 +1,6 @@
 import "../../data/test/use_jmdict_fixtures.ts";
 
-import { assertEquals, assertRejects, assertThrows } from "@std/assert";
+import { assertEquals, assertNotEquals, assertRejects, assertThrows } from "@std/assert";
 import type {
   GenerationResult,
   HintGenerationInput,
@@ -9,9 +9,12 @@ import type {
   SenseSelectionOutcome,
 } from "card_field_generation";
 import { renderDictionaryField } from "card_model/dictionary";
+import { buildSpellingIndex } from "card_resolution";
 import type { JMdictWord } from "@scriptin/jmdict-simplified-types";
 import { preextractedJMDictEntry } from "data";
 import { analyzeCard, type AnalyzedCard } from "../src/analyze.ts";
+import { resolveApply } from "../src/server.ts";
+import { cardFingerprint } from "../src/state.ts";
 import { contextForPrompt, suggestedKey, suggestForCard } from "../src/suggest.ts";
 import { entriesById, makeNote, makeWord } from "./fixtures.ts";
 import migrationFixture from "./fixtures/ikisatsu-split.json" with { type: "json" };
@@ -556,47 +559,76 @@ Deno.test("suggestForCard rejects an ambiguous usage without generating a hint",
   assertEquals(hintWasRequested, false);
 });
 
-Deno.test("suggestForCard preserves a restricted all-compatible selection in the key", async () => {
+Deno.test("牝 fixes sense 1, but the separate め entry still calls for hint review", async () => {
   const previousEntry = makeWord({
-    kanji: ["言葉", "詞"],
-    senses: [
-      { glosses: ["word"] },
-      { glosses: ["language"] },
-    ],
+    id: "1312880",
+    kanji: ["雌", "牝"],
+    kana: ["めす", "めん"],
+    senses: [{ glosses: ["female (animal, plant)"] }],
   });
-  const currentEntry = makeWord({
-    kanji: ["言葉", "詞"],
-    senses: [
-      { glosses: ["term"] },
-      { glosses: ["language"] },
-    ],
+  const currentEntry = structuredClone(previousEntry);
+  currentEntry.sense.push({
+    ...previousEntry.sense[0],
+    appliesToKanji: ["雌"],
+    appliesToKana: ["めす"],
+    gloss: [{ ...previousEntry.sense[0].gloss[0], text: "female (connector, part, etc.)" }],
   });
-  currentEntry.sense[1].appliesToKanji = ["詞"];
-  const card = await analyzeCard(
-    makeNote({
-      key: "言葉 | 1000000:1",
-      dictionary: renderDictionary(previousEntry),
-      reading: "言[こと] 葉[ば]",
-    }),
-    entriesById(currentEntry),
-  );
+  const note = makeNote({
+    key: "牝 | 1312880",
+    dictionary: renderDictionary(previousEntry),
+    reading: "牝[めす]",
+    fullContext: "<mark>牝</mark>の囲いの中に一頭だけ牡を放り込む。",
+  });
+  const alone = await analyzeCard(note, entriesById(currentEntry));
+  assertEquals(alone.verdict, "routine");
+  assertEquals(alone.proposedKey, "牝 | 1312880:1");
+  assertEquals(alone.needsAI, false);
 
-  let hintWasRequested = false;
+  const other = makeWord({
+    id: "2742880",
+    kanji: ["雌", "牝"],
+    kana: ["め"],
+    senses: [{ partOfSpeech: ["n-pref", "n-suf"], glosses: ["female"] }],
+  });
+  const entries = entriesById(currentEntry, other);
+  const card = await analyzeCard(note, entries, buildSpellingIndex(entries.values()));
+  assertEquals(card.verdict, "retarget");
+  assertEquals(card.fixedSense, 1);
+  assertEquals(card.needsAI, true);
+  assertEquals(resolveApply(card, null), { error: "Not accepted (undecided)." });
+  const fingerprint = await cardFingerprint(card);
+  assertNotEquals(fingerprint, await cardFingerprint(alone));
   const suggestion = await suggestForTest(card, {
-    sameSpellingEntries: [card.latestWord!],
-    selectSenses: (input) => {
-      assertEquals(input.compatibleSenseNumbers, [1]);
-      return Promise.resolve(generated(selected(input.compatibleSenseNumbers)));
+    sameSpellingEntries: [currentEntry, other],
+    selectSenses: () => {
+      throw new Error("The spelling already determines the sense.");
     },
-    generateHint: () => {
-      hintWasRequested = true;
-      return Promise.resolve(generated({ outcome: "not-needed" as const }));
+    generateHint: (input) => {
+      assertEquals(input.selectedUsage.senseNumbers, [1]);
+      assertEquals(input.contrastingUsages, [{ entry: other, senseNumbers: [1] }]);
+      return Promise.resolve(generated({
+        outcome: "generated" as const,
+        hint: "牝の囲い",
+        semanticEvidenceSpan: "牝の囲いの中に一頭だけ牡を放り込む。",
+        hintSourceSpan: "牝の囲い",
+      }));
     },
   });
-
-  assertEquals(hintWasRequested, false);
+  assertEquals(suggestion.defaultHint, "牝の囲い");
   assertEquals(suggestion.senses, [1]);
-  assertEquals(suggestedKey(card, suggestion.senses), "言葉 | 1000000:1");
+  assertEquals(suggestion.confidence, "medium");
+  // Even a stale client sending the old “all senses” selection cannot override the spelling.
+  assertEquals(
+    resolveApply(card, {
+      decision: "accept",
+      senses: [],
+      hint: null,
+      resolvedBy: "human",
+      decidedAt: "2026-12-17T00:00:00Z",
+      fingerprint,
+    }),
+    { set: { dictionary: renderDictionary(currentEntry), key: "牝 | 1312880:1", hint: "" } },
+  );
 });
 
 Deno.test("suggestedKey rejects AI retargeting for multi-entry cards", async () => {

@@ -68,7 +68,9 @@ export function resolveApply(
     return {
       set: {
         dictionary: card.latestEntryHTML,
-        key: suggestedKey(card, record.senses),
+        key: card.fixedSense === undefined
+          ? suggestedKey(card, record.senses)
+          : card.proposedKey ?? card.note.fields.key,
         hint: record.hint ?? "",
         ...(card.proposedReading === null ? {} : { reading: card.proposedReading }),
       },
@@ -80,6 +82,7 @@ export function resolveApply(
       set: {
         dictionary: card.latestEntryHTML,
         ...(card.proposedKey === null ? {} : { key: card.proposedKey }),
+        ...(card.clearHint ? { hint: "" } : {}),
         ...(card.proposedReading === null ? {} : { reading: card.proposedReading }),
       },
     };
@@ -215,6 +218,8 @@ export function startServer(options: ServerOptions): Deno.HttpServer {
   const { cards, entries, suggestions, spellingIndex, generationCache, state, meta } = options;
   const invoke = options.invoke ?? ac;
   const cardsByNoteId = new Map(cards.map((card) => [card.note.noteId, card]));
+  // Like successful writes, failures belong to this scan, not to the saved review decisions.
+  const applyErrors = new Map<number, string>();
   const recognitionUnits = new RecognitionUnitIndex(
     cards.map((card) => ({ noteId: card.note.noteId, key: card.note.fields.key })),
     entries,
@@ -254,6 +259,7 @@ export function startServer(options: ServerOptions): Deno.HttpServer {
         wasTargeted: card.targetSenseNumbers.includes(sense.number),
       })) ?? [],
       proposedKey: card.proposedKey,
+      fixedSense: card.fixedSense,
       currentReading: card.note.fields.reading,
       proposedReading: card.proposedReading,
       senseViews: card.senseViews,
@@ -267,6 +273,7 @@ export function startServer(options: ServerOptions): Deno.HttpServer {
         decidedAt: savedDecision.decidedAt,
       },
       applied: applied === null ? null : { wroteFields: applied.wroteFields },
+      applyError: applyErrors.get(card.note.noteId),
     };
   }
 
@@ -303,6 +310,7 @@ export function startServer(options: ServerOptions): Deno.HttpServer {
         ]);
       }
       await state.setDecisions(entries);
+      for (const [noteId] of entries) applyErrors.delete(noteId);
       return json({ ok: true });
     }
 
@@ -354,7 +362,10 @@ export function startServer(options: ServerOptions): Deno.HttpServer {
           results.push({ noteId, ok: false, error: "Unknown note." });
           continue;
         }
-        results.push(await applyCard(card));
+        const result = await applyCard(card);
+        if (result.ok) applyErrors.delete(noteId);
+        else if (!state.applied(noteId)) applyErrors.set(noteId, result.error ?? "Apply failed.");
+        results.push(result);
       }
       return json({ results });
     }

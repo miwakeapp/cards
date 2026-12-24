@@ -157,35 +157,40 @@ export async function suggestForCard(
     cacheMode: force ? "refresh" as const : "use" as const,
     maxAttempts: 3,
   };
-  const senseResult = await selectSenses({
-    context,
-    recognitionTarget: parsedKey.spelling,
-    jmdictEntry: card.latestWord,
-    compatibleSenseNumbers,
-  }, generationOptions);
-  focusedResults.push(senseResult);
-  const senseOutcome = senseResult.value;
-  if (senseOutcome.outcome === "no-match") {
-    throw new Error(
-      `Focused sense selection found no sense in latest JMDict entry ${
-        JSON.stringify(card.latestWord.id)
-      } that matches recognition target ${
-        JSON.stringify(parsedKey.spelling)
-      } in the stored context.`,
-    );
+  let selectedSenseNumbers: readonly number[];
+  if (card.fixedSense !== undefined) {
+    selectedSenseNumbers = [card.fixedSense];
+  } else {
+    const senseResult = await selectSenses({
+      context,
+      recognitionTarget: parsedKey.spelling,
+      jmdictEntry: card.latestWord,
+      compatibleSenseNumbers,
+    }, generationOptions);
+    focusedResults.push(senseResult);
+    const senseOutcome = senseResult.value;
+    if (senseOutcome.outcome === "no-match") {
+      throw new Error(
+        `Focused sense selection found no sense in latest JMDict entry ${
+          JSON.stringify(card.latestWord.id)
+        } that matches recognition target ${
+          JSON.stringify(parsedKey.spelling)
+        } in the stored context.`,
+      );
+    }
+    if (senseOutcome.outcome === "ambiguous") {
+      throw new Error(
+        `Focused sense selection could not distinguish between possible senses ${
+          JSON.stringify(senseOutcome.possibleSenseNumbers)
+        } in latest JMDict entry ${JSON.stringify(card.latestWord.id)} for recognition target ${
+          JSON.stringify(parsedKey.spelling)
+        } in the stored context.`,
+      );
+    }
+    selectedSenseNumbers = senseOutcome.senseNumbers;
   }
-  if (senseOutcome.outcome === "ambiguous") {
-    throw new Error(
-      `Focused sense selection could not distinguish between possible senses ${
-        JSON.stringify(senseOutcome.possibleSenseNumbers)
-      } in latest JMDict entry ${JSON.stringify(card.latestWord.id)} for recognition target ${
-        JSON.stringify(parsedKey.spelling)
-      } in the stored context.`,
-    );
-  }
-  const selectedSenseNumbers = [...senseOutcome.senseNumbers];
   const applicableSenses = senseNumbersForKey(
-    senseOutcome.senseNumbers,
+    selectedSenseNumbers,
     card.newParsed.senses.length,
   );
   aiHint = null;
@@ -279,7 +284,10 @@ function buildSuggestion(
   const sensesMatchExpectation = expected.length > 0 &&
     JSON.stringify(selected) === JSON.stringify(expected);
   let confidence: SuggestionConfidence;
-  if (sensesMatchExpectation) {
+  if (card.fixedSense !== undefined) {
+    // Structural certainty about the sense says nothing about the quality of a generated hint.
+    confidence = "medium";
+  } else if (sensesMatchExpectation) {
     confidence = "high";
   } else if (allApply && card.parsedKey!.usages[0].senseNumbers === null) {
     // The card targeted all senses and the AI still puts them on one recognition card.
@@ -304,6 +312,7 @@ function buildExplanation(
   senses: number[],
   sensesMatchExpectation: boolean,
 ): string {
+  if (card.fixedSense !== undefined) return card.detail;
   const parts: string[] = [];
   if (card.reason === "entry-migration") {
     parts.push(

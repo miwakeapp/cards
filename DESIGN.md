@@ -165,10 +165,10 @@ Our [card data model](#card-fields) helps with this somewhat, by locating the di
 By default, this update process will be manual. A button from within the add-on UI will:
 
 1. Scan the user's collection.
-1. Automatically perform "trivial" updates. For now, trivial updates are defined as cases where the dictionary entry has one sense both in old and new versions. These will be displayed to the user for one-click acceptance.
+1. Stage routine updates for one-click acceptance. When the spelling itself permits just one sense of the keyed entry across all readings, select it automatically. For example, 牝 selects the animal sense because the connector sense is restricted to 雌. If nothing else matches the front, stage removal of any redundant hint.
 1. Create a set of recommended updates for manual review and acceptance, which can be done either one-by-one or in batch.
    - Reconsider which senses apply by comparing the original context with the updated dictionary entry.
-   - If the front of the card could now mean something else, propose a short hint drawn from the original context.
+   - If the front of the card could now mean something else, propose a short hint drawn from the original context. Even when the spelling fixes the sense within one entry, a hint can distinguish that entry from another with the same spelling.
    - Keep any existing user-written hint as the default unless the user explicitly accepts a replacement.
 1. Create a set of exceptional cases where the AI cannot derive a good suggestion. Examples could include (but are not limited to):
    - If the spelling under review is removed from that dictionary entry.
@@ -197,7 +197,7 @@ Given this flow, most card fields can be modified by the user if they find it en
 
 Notably, the **Recognition target** field _can_ be modified, since only the **Key** field is used by the maintenance and curation parts of the software. For example, if a user finds [然](https://takoboto.jp/?w=1394690) to not be sufficiently helpful and would prefer ～然とする, they can modify the card as such.
 
-The **Hint** field is also user-editable. A dictionary update can make a different hint useful, so maintenance may offer an AI-generated alternative, but the existing hint remains the review default and is never replaced without explicit acceptance.
+The **Hint** field is also user-editable. When there are multiple possible uses of the front, maintenance may offer an AI-generated alternative but keeps the existing hint as the review default. When the front allows only one sense across all entries, maintenance shows the proposed hint removal with the routine updates. Both kinds of change require acceptance.
 
 ## Design details
 
