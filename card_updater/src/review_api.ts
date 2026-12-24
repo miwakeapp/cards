@@ -75,6 +75,7 @@ export interface ReviewItem {
   mappedTargetSenses: number[];
   removedSenses: Array<{ number: number; text: string; wasTargeted: boolean }>;
   proposedKey: string | null;
+  fixedSense?: number;
   currentReading: string;
   proposedReading: string | null;
   senseViews: SenseView[];
@@ -82,6 +83,7 @@ export interface ReviewItem {
   suggestion: Suggestion | null;
   decision: DecisionDraft | null;
   applied: Pick<AppliedRecord, "wroteFields"> | null;
+  applyError?: string;
 }
 
 export interface ReviewPayload {

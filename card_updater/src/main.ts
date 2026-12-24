@@ -244,7 +244,7 @@ const notes = await fetchMiwakeNotes(options.query, {
 console.error(`Fetched ${notes.length} Miwake notes.`);
 
 console.error("Analyzing cards...");
-let cards = await Promise.all(notes.map((note) => analyzeCard(note, entries)));
+let cards = await Promise.all(notes.map((note) => analyzeCard(note, entries, spellingIndex)));
 cards = flagDuplicateRecognitionUnits(cards, entries);
 
 const counts = { unchanged: 0, normalize: 0, routine: 0, retarget: 0, exception: 0 };

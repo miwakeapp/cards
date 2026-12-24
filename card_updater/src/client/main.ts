@@ -15,7 +15,7 @@ import type {
 import type { Suggestion, SuggestionConfidence } from "../suggest.ts";
 import { formatKey, parseKey } from "card_model/keys";
 import { furiganaToRuby } from "../anki_furigana.ts";
-import { applyRestrictionReason } from "./apply_policy.ts";
+import { applyRestrictionReason, reviewStatus, statusSummary } from "./apply_policy.ts";
 
 /* ---------- state ---------- */
 
@@ -42,6 +42,12 @@ const REASON_LABELS: Record<string, { title: string; explain?: string }> = {
     title: "Single-sense entries, wording updated",
     explain: "One sense before and after — the card can't point at the wrong sense.",
   },
+  "only-applicable-sense": {
+    title: "Only one sense fits the spelling",
+    explain:
+      "The spelling selects the sense. No other entry matches the front, so the Hint is cleared if present.",
+  },
+  "hint-only": { title: "Review hint only" },
   "targets-intact": {
     title: "Changes outside the targeted senses",
     explain: "The targeted senses are word-for-word unchanged at the same numbers.",
@@ -141,6 +147,7 @@ const REASON_LABELS: Record<string, { title: string; explain?: string }> = {
 const ROUTINE_GROUP_ORDER: string[] = [
   "redundant-british-glosses",
   "single-sense",
+  "only-applicable-sense",
   "targets-intact",
   "supplemental-entry",
   "target-metadata",
@@ -643,12 +650,17 @@ const routineItems = () => bucket("routine");
 const normalizeItems = () => bucket("normalize");
 const exceptionItems = () => bucket("exception");
 
-function impliedDecision(item: ReviewItem): DecisionDraft["decision"] | "none" {
-  return item.verdict === "routine" || item.verdict === "normalize" ? "accept" : "none";
-}
-
-function effectiveDecision(item: ReviewItem): DecisionDraft["decision"] | "none" {
-  return item.decision?.decision ?? impliedDecision(item);
+function statusChip(item: ReviewItem): string {
+  const status = reviewStatus(item);
+  const color = {
+    Applied: "ok",
+    Failed: "bad",
+    Staged: "accent",
+    Held: "warn",
+    Rejected: "bad",
+    "To review": "",
+  }[status];
+  return `<span class="chip chip-${color}">${status}</span>`;
 }
 
 /* ---------- decisions ---------- */
@@ -657,12 +669,15 @@ async function postDecisions(
   entries: DecisionUpdate[],
   { toast: message }: { toast?: string } = {},
 ): Promise<void> {
+  if (entries.length === 0) return;
   undoStack.push(entries.map(({ noteId }) => ({
     noteId,
     previous: itemsByNoteId.get(noteId)!.decision,
   })));
   for (const { noteId, record } of entries) {
-    itemsByNoteId.get(noteId)!.decision = record;
+    const item = itemsByNoteId.get(noteId)!;
+    item.decision = record;
+    delete item.applyError;
   }
   renderAll();
   if (message) showToast(message, { undoable: true });
@@ -694,7 +709,9 @@ async function undo() {
     return;
   }
   for (const { noteId, previous } of [...batch].reverse()) {
-    itemsByNoteId.get(noteId)!.decision = previous;
+    const item = itemsByNoteId.get(noteId)!;
+    item.decision = previous;
+    delete item.applyError;
     working.delete(noteId);
   }
   const firstItem = itemsByNoteId.get(batch[0].noteId);
@@ -726,11 +743,35 @@ function nextUndecidedRetarget(afterNoteId: number | null): ReviewItem | undefin
 
 function getWorking(item: ReviewItem): WorkingSelection {
   if (!working.has(item.noteId)) {
-    const initial = item.decision?.senses ?? item.suggestion?.senses ?? item.mappedTargetSenses;
-    const hint = item.decision?.hint ?? item.suggestion?.defaultHint ?? (item.hint || null);
+    const initial = item.fixedSense !== undefined
+      ? [item.fixedSense]
+      : item.decision?.senses ?? item.suggestion?.senses ?? item.mappedTargetSenses;
+    const hint = item.decision?.decision === "accept"
+      ? item.decision.hint
+      : item.suggestion?.defaultHint ?? item.hint;
     working.set(item.noteId, { senses: new Set(initial), hint: hint ?? "" });
   }
   return working.get(item.noteId)!;
+}
+
+/** Compare and save the same canonical selection, including the all-senses shorthand. */
+function reviewedSelection(item: ReviewItem, work: WorkingSelection) {
+  const senses = work.senses.size === item.senseViews.length
+    ? []
+    : [...work.senses].sort((a, b) => a - b);
+  const hint = work.hint.trim() || null;
+  const matchesAI = item.suggestion !== null &&
+    JSON.stringify(senses) === JSON.stringify(item.suggestion.senses.toSorted((a, b) => a - b)) &&
+    hint === item.suggestion.defaultHint;
+  return { senses, hint, matchesAI };
+}
+
+function resetToSuggestion(item: ReviewItem): void {
+  if (!item.suggestion || item.applied) return;
+  const work = getWorking(item);
+  if (item.fixedSense === undefined) work.senses = new Set(item.suggestion.senses);
+  work.hint = item.suggestion.defaultHint ?? "";
+  renderAll();
 }
 
 /* ---------- header ---------- */
@@ -738,28 +779,7 @@ function getWorking(item: ReviewItem): WorkingSelection {
 function renderHeader(): void {
   const actionable = items.filter((item) => item.verdict !== "exception");
   const total = actionable.length;
-  const counts: Record<"applied" | "accept" | "ai" | "hold" | "reject", number> = {
-    applied: 0,
-    accept: 0,
-    ai: 0,
-    hold: 0,
-    reject: 0,
-  };
-  let staged = 0;
-  for (const item of actionable) {
-    if (item.applied) {
-      ++counts.applied;
-      ++staged;
-      continue;
-    }
-    const decision = effectiveDecision(item);
-    if (decision === "accept") {
-      ++staged;
-      if (item.decision?.resolvedBy?.startsWith("ai")) ++counts.ai;
-      else ++counts.accept;
-    } else if (decision === "hold") ++counts.hold;
-    else if (decision === "reject") ++counts.reject;
-  }
+  const groups = Object.groupBy(actionable, reviewStatus);
 
   const jmdictDate = meta.jmdict.current.dictDate;
   const furiganaResource = meta.furigana.current;
@@ -786,25 +806,25 @@ function renderHeader(): void {
   bar.innerHTML = "";
   for (
     const [key, cls] of [
-      ["applied", "p-applied"],
-      ["accept", "p-accept"],
-      ["ai", "p-ai"],
-      ["hold", "p-hold"],
-      ["reject", "p-reject"],
+      ["Applied", "p-applied"],
+      ["Staged", "p-staged"],
+      ["Held", "p-hold"],
+      ["Rejected", "p-reject"],
+      ["Failed", "p-failed"],
     ] as const
   ) {
     const div = document.createElement("div");
     div.className = cls;
-    div.style.width = (total === 0 ? 0 : counts[key] / total * 100) + "%";
+    div.style.width = (total === 0 ? 0 : (groups[key]?.length ?? 0) / total * 100) + "%";
     bar.append(div);
   }
 
   document.querySelector<HTMLElement>(".progress-cluster")!.hidden = total === 0;
 
-  const toReview = retargetItems().filter((item) => !item.decision && !item.applied).length;
-  element("progressCaption").textContent = counts.applied === total && total > 0
+  element("progressCaption").textContent = groups.Applied?.length === total
     ? `All ${total} applied 🎉`
-    : `${staged} / ${total} staged` + (toReview > 0 ? ` · ${toReview} to review` : "");
+    : statusSummary(actionable);
+  renderApplyFailures(groups.Failed ?? []);
 
   const undoButton = element<HTMLButtonElement>("undoButton");
   undoButton.disabled = undoStack.length === 0;
@@ -829,6 +849,35 @@ function renderHeader(): void {
   ].map(([href, label, count]) =>
     `<a href="${href}">${label}<span class="count">${count}</span></a>`
   ).join("");
+}
+
+function renderApplyFailures(failures: ReviewItem[]): void {
+  const container = element("applyFailures");
+  container.hidden = failures.length === 0;
+  container.innerHTML = `<strong>Not applied — Apply will retry these updates.</strong>`;
+  for (const item of failures) {
+    const line = document.createElement("div");
+    const target = document.createElement("button");
+    target.lang = "ja";
+    target.textContent = item.word;
+    target.addEventListener("click", () => {
+      if (item.verdict === "retarget") {
+        focusNoteId = item.noteId;
+        renderAll();
+        element("focusCard").scrollIntoView({ block: "center" });
+      } else if (item.verdict === "routine") {
+        expandedRows.add(item.noteId);
+        renderRoutine();
+        document.querySelector(`.row[data-note-id="${item.noteId}"]`)?.scrollIntoView({
+          block: "center",
+        });
+      } else {
+        element("normalize").scrollIntoView();
+      }
+    });
+    line.append(target, ` ${item.applyError}`);
+    container.append(line);
+  }
 }
 
 /* ---------- re-target section ---------- */
@@ -916,23 +965,19 @@ function renderFocusCard(): void {
     return;
   }
   if (focusNoteId === null || !list.some((item) => item.noteId === focusNoteId)) {
-    focusNoteId = list.find((item) => !item.decision && !item.applied)?.noteId ?? null;
+    focusNoteId = list.find((item) => !item.decision && !item.applied)?.noteId ??
+      list.find((item) => item.applyError)?.noteId ?? null;
   }
   if (focusNoteId === null) {
-    container.innerHTML =
-      `<div class="section-clear">✓ All ${list.length} re-target cards decided. Apply when ready, or continue below.</div>`;
+    container.innerHTML = `<div class="section-clear">Re-target: ${statusSummary(list)}</div>`;
     return;
   }
 
   const item = itemsByNoteId.get(focusNoteId)!;
   const work = getWorking(item);
-  const selection = [...work.senses].sort((a, b) => a - b);
-  const newKey = computeKey(item, selection);
-  const allOrNone = selection.length === 0 || selection.length === item.senseViews.length;
+  const { senses, matchesAI } = reviewedSelection(item, work);
+  const newKey = computeKey(item, senses);
   const suggestion = item.suggestion;
-  const matchesAI = suggestion !== null &&
-    JSON.stringify(selection) === JSON.stringify([...suggestion.senses].sort((a, b) => a - b)) &&
-    (work.hint.trim() || null) === suggestion.defaultHint;
   const index = list.indexOf(item);
   const decidedCount = list.filter((entry) => entry.decision || entry.applied).length;
 
@@ -941,7 +986,9 @@ function renderFocusCard(): void {
     const textHTML = view.segments ? segmentsHTML(view.segments) : escapeHTML(view.text);
     return `
       <label class="sense-option ${selected ? "selected" : ""}" data-sense="${view.number}">
-        <input type="checkbox" ${selected ? "checked" : ""} tabindex="-1">
+        <input type="checkbox" ${selected ? "checked" : ""} ${
+      item.fixedSense !== undefined || item.applied ? "disabled" : ""
+    } tabindex="-1">
         <span class="sense-num">${view.number}.</span>
         <span class="sense-text">${textHTML}</span>
         <span class="sense-tags">${senseTags(view)}</span>
@@ -971,7 +1018,11 @@ function renderFocusCard(): void {
     : `
       <div class="ai-panel">
         <div class="ai-head">No AI suggestion <a href="#" id="runAI" style="margin-left:auto">✨ run now</a></div>
-        <div class="ai-reason">Select the senses for this card manually, or run the AI for this card.</div>
+        <div class="ai-reason">${
+      item.fixedSense !== undefined
+        ? escapeHTML(item.detail)
+        : "Select the senses for this card manually, or run the AI for this card."
+    }</div>
       </div>`;
 
   const hintValue = work.hint;
@@ -991,18 +1042,6 @@ function renderFocusCard(): void {
     );
   }
 
-  const decisionChip = item.applied
-    ? '<span class="chip chip-ok">applied ✓</span>'
-    : item.decision
-    ? `<span class="chip chip-${
-      item.decision.decision === "accept"
-        ? "ok"
-        : item.decision.decision === "hold"
-        ? "warn"
-        : "bad"
-    }">${item.decision.decision}${item.decision.resolvedBy?.startsWith("ai") ? " ✨" : ""}</span>`
-    : "";
-
   container.innerHTML = `
     <article class="focus-card" id="focusCard">
       <div class="focus-head">
@@ -1015,7 +1054,7 @@ function renderFocusCard(): void {
       ? `<span class="chip chip-ai"><span class="conf-dot ${suggestion.confidence}"></span>✨ ${suggestion.confidence} confidence</span>`
       : ""
   }
-          ${decisionChip}
+          ${statusChip(item)}
         </div>
         <span class="focus-counter">${index + 1} of ${list.length} · ${decidedCount} decided</span>
       </div>
@@ -1042,12 +1081,14 @@ function renderFocusCard(): void {
       </div>
       <div class="focus-body">
         <div>
-          <div class="panel-label">Senses this card should test <span class="label-extra">(press <kbd>1</kbd>–<kbd>9</kbd>)</span></div>
+          <div class="panel-label">${
+    item.fixedSense !== undefined
+      ? `Sense ${item.fixedSense} selected by spelling`
+      : 'Senses this card should test <span class="label-extra">(press <kbd>1</kbd>–<kbd>9</kbd>)</span>'
+  }</div>
           <div class="sense-picker">${senseRows}${removedRows}</div>
           <div class="all-senses-note">${
-    allOrNone
-      ? "<strong>All senses apply</strong> — key gets no sense list; any existing hint is preserved."
-      : "&nbsp;"
+    senses.length === 0 ? "<strong>All senses apply</strong> — key gets no sense list." : "&nbsp;"
   }</div>
         </div>
         ${aiPanel}
@@ -1086,12 +1127,7 @@ function wireFocusCard(item: ReviewItem, work: WorkingSelection): void {
   }
   container.querySelector("#resetToAI")?.addEventListener("click", (event) => {
     event.preventDefault();
-    const suggestion = item.suggestion!;
-    working.set(item.noteId, {
-      senses: new Set(suggestion.senses),
-      hint: suggestion.defaultHint ?? "",
-    });
-    renderAll();
+    resetToSuggestion(item);
   });
   container.querySelector("#runAI")?.addEventListener("click", async (event) => {
     event.preventDefault();
@@ -1154,7 +1190,7 @@ function wireFocusCard(item: ReviewItem, work: WorkingSelection): void {
 }
 
 function toggleSense(item: ReviewItem, senseNumber: number): void {
-  if (item.applied) return;
+  if (item.applied || item.fixedSense !== undefined) return;
   const work = getWorking(item);
   if (work.senses.has(senseNumber)) work.senses.delete(senseNumber);
   else work.senses.add(senseNumber);
@@ -1165,19 +1201,12 @@ function acceptFocus(): void {
   if (focusNoteId === null) return;
   const item = itemsByNoteId.get(focusNoteId);
   if (!item || item.applied) return;
-  const work = getWorking(item);
-  const selection = [...work.senses].sort((a, b) => a - b);
-  const allOrNone = selection.length === 0 || selection.length === item.senseViews.length;
-  const hint = work.hint.trim() || null;
-  const suggestion = item.suggestion;
-  const matchesAI = suggestion !== null &&
-    JSON.stringify(selection) === JSON.stringify([...suggestion.senses].sort((a, b) => a - b)) &&
-    hint === suggestion.defaultHint;
+  const { senses, hint, matchesAI } = reviewedSelection(item, getWorking(item));
   decide(item, {
     decision: "accept",
-    senses: allOrNone ? [] : selection,
+    senses,
     hint,
-    resolvedBy: suggestion === null ? "human" : (matchesAI ? "ai" : "ai-edited"),
+    resolvedBy: item.suggestion === null ? "human" : (matchesAI ? "ai" : "ai-edited"),
     decidedAt: new Date().toISOString(),
   });
 }
@@ -1186,11 +1215,6 @@ function renderRetargetQueue(): void {
   const container = element("retargetQueue");
   container.innerHTML = "";
   for (const item of retargetItems()) {
-    const stateIcon = item.applied
-      ? "✅"
-      : item.decision
-      ? { accept: "✅", hold: "✋", reject: "🚫" }[item.decision.decision] ?? "•"
-      : (item.noteId === focusNoteId ? "▶" : "○");
     let summary: string;
     if (item.decision?.decision === "accept") {
       const finalKey = computeKey(item, item.decision.senses ?? []);
@@ -1210,12 +1234,12 @@ function renderRetargetQueue(): void {
 
     const row = document.createElement("button");
     row.className = `queue-row ${item.noteId === focusNoteId ? "current" : ""} ${
-      item.decision || item.applied ? "decided" : ""
+      item.applied ? "decided" : ""
     }`;
     row.innerHTML = `
-      <span class="q-state">${stateIcon}</span>
+      ${statusChip(item)}
       <span class="q-word" lang="ja">${escapeHTML(item.word)}</span>
-      <span class="q-summary">${escapeHTML(summary)}</span>
+      <span class="q-summary">${escapeHTML(item.applyError ?? summary)}</span>
       <span class="q-side">${
       item.suggestion ? `<span class="conf-dot ${item.suggestion.confidence}"></span>` : ""
     }<span class="senses-pill">${item.oldSenseCount}→${item.senseViews.length}</span></span>`;
@@ -1241,22 +1265,15 @@ function renderRoutine(): void {
     return;
   }
 
-  const held = list.filter((item) => effectiveDecision(item) === "hold").length;
+  const held = list.filter((item) => reviewStatus(item) === "Held");
   banner.innerHTML = `
     <div class="banner">
-      <div class="banner-text"><strong>${list.length} cards staged</strong> for a managed-field refresh.
-        ${
-    descriptionHTML(
-      "The chips show the Dictionary or Reading changes — skim and hold anything that looks off.",
-    )
-  }
-        ${held ? `<span class="chip chip-warn">${held} held</span>` : ""}</div>
-      <button id="stageAllButton" ${held === 0 ? "disabled" : ""}>Stage all</button>
+      <div class="banner-text"><strong>${statusSummary(list)}</strong>
+        Skim the changes and hold anything that looks off.</div>
+      <button id="stageAllButton" ${held.length === 0 ? "disabled" : ""}>Stage all</button>
     </div>`;
   element("stageAllButton")?.addEventListener("click", () => {
-    const entries = list
-      .filter((item) => effectiveDecision(item) === "hold")
-      .map((item) => ({ noteId: item.noteId, record: null }));
+    const entries = held.map((item) => ({ noteId: item.noteId, record: null }));
     postDecisions(entries, { toast: "All routine updates staged" });
   });
 
@@ -1277,14 +1294,15 @@ function renderRoutine(): void {
     const labels = REASON_LABELS[reason] ?? {};
     const groupElement = document.createElement("div");
     groupElement.className = "group";
-    const groupHeld = groupItems.filter((item) => effectiveDecision(item) === "hold").length;
+    const groupHeld = groupItems.filter((item) => reviewStatus(item) === "Held");
+    const toHold = groupItems.filter((item) => !item.applied && reviewStatus(item) !== "Held");
     groupElement.innerHTML = `
       <div class="group-head">
         <h3>${escapeHTML(labels.title ?? reason)}</h3>
         <span class="chip">${groupItems.length}</span>
         <div class="group-actions">
-          <button data-action="hold">Hold all</button>
-          <button data-action="stage" ${groupHeld === 0 ? "disabled" : ""}>Stage all</button>
+          <button data-action="hold" ${toHold.length ? "" : "disabled"}>Hold all</button>
+          <button data-action="stage" ${groupHeld.length === 0 ? "disabled" : ""}>Stage all</button>
         </div>
       </div>
       <p class="group-explain">${descriptionHTML(labels.explain ?? "")}</p>
@@ -1295,7 +1313,7 @@ function renderRoutine(): void {
       "click",
       () =>
         postDecisions(
-          groupItems.filter((item) => !item.applied).map((item) => ({
+          toHold.map((item) => ({
             noteId: item.noteId,
             record: {
               decision: "hold",
@@ -1305,16 +1323,14 @@ function renderRoutine(): void {
               decidedAt: new Date().toISOString(),
             },
           })),
-          { toast: `Held ${groupItems.length}` },
+          { toast: `Held ${toHold.length}` },
         ),
     );
     groupElement.querySelector('[data-action="stage"]')!.addEventListener(
       "click",
       () =>
         postDecisions(
-          groupItems
-            .filter((item) => effectiveDecision(item) === "hold")
-            .map((item) => ({ noteId: item.noteId, record: null })),
+          groupHeld.map((item) => ({ noteId: item.noteId, record: null })),
           { toast: "Staged" },
         ),
     );
@@ -1348,7 +1364,7 @@ function chipHTML(chip: ChangeChip): string {
 }
 
 function routineRow(item: ReviewItem): HTMLDivElement {
-  const held = effectiveDecision(item) === "hold";
+  const held = reviewStatus(item) === "Held";
   const row = document.createElement("div");
   row.className = `row ${held ? "held" : ""}`;
   row.dataset.noteId = String(item.noteId);
@@ -1372,7 +1388,7 @@ function routineRow(item: ReviewItem): HTMLDivElement {
       : held
       ? "Held — click to stage the update"
       : "Staged to update — click to hold"
-  }" ${item.applied ? "disabled" : ""}>${item.applied ? "✓" : "✓"}</button>
+  }" ${item.applied ? "disabled" : ""}>${statusChip(item)}</button>
       <span class="row-word" lang="ja">${escapeHTML(item.word)}<span class="row-key-suffix">${
     escapeHTML(keySuffix)
   }</span></span>
@@ -1595,10 +1611,10 @@ function renderExceptions(): void {
 /* ---------- apply ---------- */
 
 function applyableItems(): ReviewItem[] {
-  return items.filter((item) =>
-    item.verdict !== "exception" && !item.applied && effectiveDecision(item) === "accept" &&
-    (item.verdict !== "retarget" || item.decision?.decision === "accept")
-  );
+  return items.filter((item) => {
+    const status = reviewStatus(item);
+    return item.verdict !== "exception" && (status === "Staged" || status === "Failed");
+  });
 }
 
 function openApplyDialog(): void {
@@ -1616,6 +1632,10 @@ function openApplyDialog(): void {
   };
   for (const item of targets) ++counts[item.verdict];
   const readingUpdates = targets.filter((item) => item.proposedReading !== null).length;
+  const hintRemovals =
+    targets.filter((item) =>
+      item.verdict === "routine" && item.changeChips.some((chip) => chip.kind === "hint-removed")
+    ).length;
 
   summary.innerHTML = `
     This writes to <strong>${escapeHTML(ankiTargetLabel())}</strong> via
@@ -1636,6 +1656,7 @@ function openApplyDialog(): void {
       ${
     counts.normalize ? `<li><strong>${counts.normalize}</strong> encoding normalizations</li>` : ""
   }
+      ${hintRemovals ? `<li><strong>${hintRemovals}</strong> redundant hints to remove</li>` : ""}
       ${
     readingUpdates
       ? `<li><strong>${readingUpdates}</strong> ${
@@ -1669,10 +1690,11 @@ async function runApply(targets: ReviewItem[]): Promise<void> {
     results.hidden = false;
     results.innerHTML = "";
     for (const result of applyResults) {
-      const item = itemsByNoteId.get(result.noteId);
+      const item = itemsByNoteId.get(result.noteId)!;
       if (result.ok) {
         ++succeeded;
-        item!.applied = { wroteFields: result.wroteFields ?? [] };
+        delete item.applyError;
+        item.applied = { wroteFields: result.wroteFields ?? [] };
         const line = document.createElement("div");
         line.className = "apply-result";
         line.innerHTML = `✅ <span lang="ja">${
@@ -1682,6 +1704,7 @@ async function runApply(targets: ReviewItem[]): Promise<void> {
         }</span>`;
         results.append(line);
       } else {
+        item.applyError = result.error ?? "Apply failed.";
         const line = document.createElement("div");
         line.className = "apply-result failed";
         line.innerHTML = `❌ <span lang="ja">${escapeHTML(item?.word ?? result.noteId)}</span> ${
@@ -1690,7 +1713,11 @@ async function runApply(targets: ReviewItem[]): Promise<void> {
         results.append(line);
       }
     }
-    confirm.textContent = `Done — ${succeeded}/${applyResults.length} applied`;
+    confirm.textContent = `${succeeded}/${applyResults.length} applied`;
+    if (succeeded < applyResults.length) {
+      results.querySelector(".failed")?.scrollIntoView({ block: "nearest" });
+      focusNoteId = retargetItems().find((item) => item.applyError)?.noteId ?? focusNoteId;
+    }
     renderAll();
   } catch (error) {
     results.hidden = false;
@@ -1756,13 +1783,7 @@ document.addEventListener("keydown", (event) => {
       renderAll();
       return;
     case "a":
-      if (focusItem.suggestion) {
-        working.set(focusItem.noteId, {
-          senses: new Set(focusItem.suggestion.senses),
-          hint: focusItem.suggestion.defaultHint ?? "",
-        });
-        renderAll();
-      }
+      resetToSuggestion(focusItem);
       return;
     case "h":
       element("hintInput")?.focus();

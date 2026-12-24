@@ -50,6 +50,7 @@ export function cardFingerprint(card: AnalyzedCard): Promise<string> {
     card.proposedReading,
     card.note.fields.fullContext,
     ...(card.reason === "entry-migration" ? [card.proposedKey] : []),
+    ...(card.fixedSense === undefined ? [] : [card.fixedSense]),
   ]);
 }
 

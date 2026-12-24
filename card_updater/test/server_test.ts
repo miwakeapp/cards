@@ -2,15 +2,65 @@ import "../../data/test/use_jmdict_fixtures.ts";
 
 import { assertEquals, assertMatch } from "@std/assert";
 import { renderDictionaryField } from "card_model/dictionary";
+import { buildSpellingIndex } from "card_resolution";
 import { preextractedJMDictEntry } from "data";
 import { analyzeCard } from "../src/analyze.ts";
 import { flagDuplicateRecognitionUnits } from "../src/duplicate_keys.ts";
 import {
   duplicateExceptionContext,
   invalidReadingExceptionContext,
+  resolveApply,
   validateResultingReading,
 } from "../src/server.ts";
 import { entriesById, makeNote, makeWord } from "./fixtures.ts";
+
+Deno.test("a single applicable sense fixes a stale all-senses key and clears the hint once", async () => {
+  const entry = makeWord({
+    kanji: ["言葉", "詞"],
+    senses: [{ glosses: ["poetry"] }, { glosses: ["word"] }],
+  });
+  entry.sense[0].appliesToKanji = ["詞"];
+  const entries = entriesById(entry);
+  const note = makeNote({
+    key: "言葉 | 1000000",
+    hint: "日本語の言葉",
+    dictionary: renderDictionaryField([entry]),
+  });
+  const card = await analyzeCard(note, entries, buildSpellingIndex(entries.values()));
+  assertEquals(card.verdict, "routine");
+  assertEquals(card.needsAI, false);
+  assertEquals(card.proposedKey, "言葉 | 1000000:2");
+  assertEquals(card.changeChips, [
+    { kind: "hint-removed", label: "remove hint", text: "日本語の言葉" },
+  ]);
+  const resolution = resolveApply(card, null);
+  if ("error" in resolution) throw new Error(resolution.error);
+  assertEquals(resolution.set, {
+    key: "言葉 | 1000000:2",
+    dictionary: note.fields.dictionary,
+    hint: "",
+  });
+  const updated = makeNote({ ...note.fields, ...resolution.set });
+  assertEquals((await analyzeCard(updated, entries)).verdict, "unchanged");
+});
+
+Deno.test("a redundant hint can be the only update, but a same-spelling entry protects it", async () => {
+  const entry = makeWord({ senses: [{ glosses: ["word"] }] });
+  const note = makeNote({
+    key: "言葉 | 1000000",
+    hint: "日本語の言葉",
+    dictionary: renderDictionaryField([entry]),
+  });
+  const alone = await analyzeCard(note, entriesById(entry));
+  assertEquals(alone.verdict, "routine");
+  assertEquals(resolveApply(alone, null), {
+    set: { dictionary: note.fields.dictionary, hint: "" },
+  });
+
+  const other = makeWord({ id: "2000000", kana: ["ことのは"], senses: [{ glosses: ["poetry"] }] });
+  const shared = await analyzeCard(note, entriesById(entry, other));
+  assertEquals(shared.verdict, "unchanged");
+});
 
 async function alternateNameCard() {
   const entry = await preextractedJMDictEntry("1158110");

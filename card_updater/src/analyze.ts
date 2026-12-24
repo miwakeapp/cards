@@ -4,7 +4,9 @@
  */
 
 import type { JMdictGloss, JMdictWord } from "@scriptin/jmdict-simplified-types";
+import { jmdictAlternativesForCardFront, jmdictUsagesForSpelling } from "card_creator/jmdict";
 import { renderDictionaryField, splitDictionaryField } from "card_model/dictionary";
+import { findAllEntriesBySpelling, type SpellingIndex } from "card_resolution";
 import { filterRedundantBritishEnglishGlosses, renderEntry } from "jmdict_to_html";
 import type { MiwakeNoteSnapshot } from "./anki.ts";
 import {
@@ -21,6 +23,7 @@ import {
   type SenseAlignment,
 } from "./entry_text.ts";
 import { formatKey, type Key, parseKey } from "card_model/keys";
+import { splitAffixNotation } from "./affix_notation.ts";
 import { validateCardReading } from "./reading_validation.ts";
 import { proposeEntryMigration } from "./entry_migration.ts";
 
@@ -43,6 +46,7 @@ export type ChangeChipKind =
   | "sense-moved"
   | "sense-added"
   | "sense-removed"
+  | "hint-removed"
   | "reading"
   | "formatting";
 
@@ -88,8 +92,12 @@ export interface AnalyzedCard {
   targetSenseNumbers: number[];
   /** Where those targets land in the new entry, via alignment. */
   mappedTargetSenses: number[];
-  /** Proposed sense renumbering or entry migration, or `null`. Migrations require review. */
+  /** Proposed sense selection or entry migration, or `null`. Migrations require review. */
   proposedKey: string | null;
+  /** The spelling fixes this sense; review only the Hint against other same-spelling entries. */
+  fixedSense?: number;
+  /** Remove a redundant Hint as part of a routine update. */
+  clearHint?: boolean;
   /** Furigana-boundary rewrite that preserves the stored pronunciation, or `null`. */
   proposedReading: string | null;
   /** Exact canonical JMDict readings accepted by the stored Reading field. */
@@ -104,14 +112,16 @@ export interface AnalyzedCard {
 export async function analyzeCard(
   note: MiwakeNoteSnapshot,
   latestEntries: ReadonlyMap<string, JMdictWord>,
+  spellingIndex?: SpellingIndex,
 ): Promise<AnalyzedCard> {
-  const card = await analyzeCurrentEntry(note, latestEntries);
+  const card = await analyzeCurrentEntry(note, latestEntries, spellingIndex);
   return await proposeEntryMigration(card, latestEntries) ?? card;
 }
 
 async function analyzeCurrentEntry(
   note: MiwakeNoteSnapshot,
   latestEntries: ReadonlyMap<string, JMdictWord>,
+  spellingIndex?: SpellingIndex,
 ): Promise<AnalyzedCard> {
   const parsedKey = parseKey(note.fields.key);
   if (parsedKey === null) {
@@ -221,10 +231,25 @@ async function analyzeCurrentEntry(
       latestEntryHTML,
     });
   }
+  // The front, not the Reading on the back, must determine the sense. For example, 牝
+  // permits only the animal sense; the connector sense is restricted to 雌.
+  const multiEntry = parsedKey.usages.length > 1;
+  const front = splitAffixNotation(note.fields.recognitionTarget);
+  const [usage] = !multiEntry && front.content === parsedKey.spelling
+    ? jmdictUsagesForSpelling([latestWord], parsedKey.spelling)
+    : [];
+  // A deleted target isn't evidence for switching to the sole surviving sense.
+  const lostTarget = oldParsed.senses.length > 1 && mappedTargetSenses.length === 0;
+  const fixedSense = usage?.senseNumbers.length === 1 && !lostTarget
+    ? usage.senseNumbers[0]
+    : undefined;
+  const mappedSelection = mappedTargetSenses.length === targetSenseNumbers.length
+    ? mappedTargetSenses
+    : [];
   const readingSenseOverrides = new Map(supplementalAnalysis.senseOverrides);
   readingSenseOverrides.set(
     anchorUsage.jmdictId,
-    mappedTargetSenses.length === targetSenseNumbers.length ? mappedTargetSenses : [],
+    fixedSense === undefined ? mappedSelection : [fixedSense],
   );
   const readingAnalysis = await validateCardReading({
     key: parsedKey,
@@ -251,13 +276,14 @@ async function analyzeCurrentEntry(
       text: "an equivalent JMDict entry changed",
     });
   }
-  if (changeChips.length === 0 && storedEntryHTML !== latestEntryHTML.trim()) {
+  const htmlMatches = storedEntryHTML === latestEntryHTML.trim();
+  const dictionaryChanged = !htmlMatches &&
+    canonicalEntryHTML(storedEntryHTML) !== canonicalEntryHTML(latestEntryHTML);
+  if (changeChips.length === 0 && !htmlMatches) {
     changeChips.push({
       kind: "formatting",
       label: "",
-      text: canonicalEntryHTML(storedEntryHTML) === canonicalEntryHTML(latestEntryHTML)
-        ? "dictionary HTML normalized"
-        : "other entry markup changed",
+      text: dictionaryChanged ? "other entry markup changed" : "dictionary HTML normalized",
     });
   }
   if (proposedReading !== null) {
@@ -268,10 +294,10 @@ async function analyzeCurrentEntry(
   // stale Key before that decision has been made.
   const anchorSenseNumbersFitLatestEntry = anchorUsage.senseNumbers === null ||
     anchorUsage.senseNumbers.every((senseNumber) => senseNumber <= newParsed.senses.length);
-  const supplementalProposedKey = anchorSenseNumbersFitLatestEntry
+  const updatedKey = fixedSense !== undefined || anchorSenseNumbersFitLatestEntry
     ? formatKeyWithSenseOverrides(
       parsedKey,
-      supplementalAnalysis.senseOverrides,
+      fixedSense !== undefined ? readingSenseOverrides : supplementalAnalysis.senseOverrides,
       latestEntries,
     )
     : note.fields.key;
@@ -285,7 +311,7 @@ async function analyzeCurrentEntry(
     alignment,
     targetSenseNumbers,
     mappedTargetSenses,
-    proposedKey: supplementalProposedKey === note.fields.key ? null : supplementalProposedKey,
+    proposedKey: updatedKey === note.fields.key ? null : updatedKey,
     proposedReading,
     acceptedKanaReadings: readingAnalysis.acceptedKanaReadings,
     senseViews: buildSenseViews(alignment, newParsed, targetSenseNumbers),
@@ -296,7 +322,48 @@ async function analyzeCurrentEntry(
     needsAI: false,
   };
 
-  if (storedEntryHTML === latestEntryHTML.trim()) {
+  // A single sense in this entry settles the Key, but an existing Hint may still
+  // distinguish a different entry with the same spelling.
+  const needsSelection = latestWord.sense.length > 1 && base.proposedKey !== null;
+  const reviewUsage = needsSelection || dictionaryChanged;
+  if (fixedSense !== undefined && (reviewUsage || note.fields.hint !== "")) {
+    const matches = spellingIndex
+      ? findAllEntriesBySpelling(spellingIndex, parsedKey.spelling)
+      : latestEntries.values();
+    const alternatives = jmdictAlternativesForCardFront(
+      usage,
+      jmdictUsagesForSpelling(matches, parsedKey.spelling),
+      { displayedAffixNotation: front.notation },
+    );
+    const detail = `Only sense ${fixedSense} applies to "${parsedKey.spelling}" in this entry.`;
+    if (alternatives.length > 0 && reviewUsage) {
+      return {
+        ...base,
+        verdict: "retarget",
+        reason: "hint-only",
+        detail: `${detail} Review the hint to distinguish other entries with the same spelling.`,
+        fixedSense,
+        needsAI: true,
+      };
+    }
+    const clearHint = alternatives.length === 0 && note.fields.hint !== "";
+    if (
+      clearHint || (reviewUsage && (oldParsed.senses.length > 1 || latestWord.sense.length > 1))
+    ) {
+      if (clearHint) {
+        changeChips.unshift({ kind: "hint-removed", label: "remove hint", text: note.fields.hint });
+      }
+      return {
+        ...base,
+        verdict: "routine",
+        reason: "only-applicable-sense",
+        detail,
+        clearHint,
+      };
+    }
+  }
+
+  if (htmlMatches) {
     if (proposedReading !== null) {
       return {
         ...base,
@@ -321,7 +388,7 @@ async function analyzeCurrentEntry(
     };
   }
 
-  if (canonicalEntryHTML(storedEntryHTML) === canonicalEntryHTML(latestEntryHTML)) {
+  if (!dictionaryChanged) {
     if (proposedReading !== null) {
       return {
         ...base,
@@ -355,7 +422,6 @@ async function analyzeCurrentEntry(
     };
   }
 
-  const multiEntry = parsedKey.usages.length > 1;
   if (multiEntry && oldParsed.sharedText !== newParsed.sharedText) {
     return {
       ...base,
