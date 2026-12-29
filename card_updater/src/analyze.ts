@@ -434,13 +434,13 @@ async function analyzeCurrentEntry(
 
   if (
     !multiEntry &&
-    isOnlyRedundantBritishEnglishGlossRemoval(oldParsed, newParsed, latestWord)
+    isOnlySpellingVariantRemoval(oldParsed, newParsed, latestWord)
   ) {
     return {
       ...base,
       verdict: "routine",
       reason: "redundant-british-glosses",
-      detail: "Only redundant British English spellings were removed from the dictionary entry.",
+      detail: "Only redundant English spelling variants were removed from the dictionary entry.",
     };
   }
 
@@ -544,7 +544,7 @@ async function analyzeCurrentEntry(
   };
 }
 
-function isOnlyRedundantBritishEnglishGlossRemoval(
+function isOnlySpellingVariantRemoval(
   before: ParsedEntry,
   after: ParsedEntry,
   currentWord: JMdictWord,
@@ -568,7 +568,7 @@ function isOnlyRedundantBritishEnglishGlossRemoval(
     }
     if (
       senseTextWithGlosses(beforeSense, afterSense.glosses) !== afterSense.text ||
-      !areOnlyRedundantBritishEnglishGlossesRemoved(
+      !areOnlySpellingVariantsRemoved(
         beforeSense.glosses,
         afterSense.glosses,
         currentWord.sense[i].gloss,
@@ -591,7 +591,7 @@ function senseTextWithGlosses(sense: ParsedSense, glosses: readonly string[]) {
     sense.text.slice(glossStart + oldGlossText.length);
 }
 
-function areOnlyRedundantBritishEnglishGlossesRemoved(
+function areOnlySpellingVariantsRemoved(
   before: readonly string[],
   after: readonly string[],
   currentGlosses: JMdictGloss[],

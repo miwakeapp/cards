@@ -34,9 +34,9 @@ const undoStack: Array<Array<{ noteId: number; previous: DecisionDraft | null }>
 
 const REASON_LABELS: Record<string, { title: string; explain?: string }> = {
   "redundant-british-glosses": {
-    title: "Redundant British English glosses removed",
+    title: "Redundant English spellings removed",
     explain:
-      "British spellings were removed only where they duplicate an American English gloss in the same sense, another item in a parenthetical list, or the word or phrase immediately before parentheses.",
+      "Each removed spelling has a counterpart in the same sense, in the same parenthetical list, or immediately before the parentheses. Spellings shared by both dialects are preferred, then American spellings.",
   },
   "single-sense": {
     title: "Single-sense entries, wording updated",
