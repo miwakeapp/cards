@@ -531,6 +531,19 @@ Deno.test("analyzeCard: routine when only targeted-sense metadata changed", asyn
   assertEquals(card.reason, "target-metadata");
 });
 
+Deno.test("analyzeCard: standalone US spelling changes do not trigger hint review", async () => {
+  const word = makeWord({ senses: [{ glosses: ["before one realises"] }] });
+  const alternative = makeWord({ id: "1000001", senses: [{ glosses: ["word"] }] });
+  const note = makeNote({
+    key: "言葉 | 1000000",
+    dictionary: renderDictionary(word).replace("realizes", "realises"),
+  });
+  const card = await analyzeCard(note, entriesById(word, alternative));
+  assertEquals(card.verdict, "routine");
+  assertEquals(card.reason, "english-spelling");
+  assertEquals(card.needsAI, false);
+});
+
 Deno.test("analyzeCard: routine when redundant British target glosses are filtered", async () => {
   const word = makeWord({
     id: "1226200",
@@ -546,7 +559,7 @@ Deno.test("analyzeCard: routine when redundant British target glosses are filter
   const card = await analyzeCard(note, entriesById(word));
 
   assertEquals(card.verdict, "routine");
-  assertEquals(card.reason, "redundant-british-glosses");
+  assertEquals(card.reason, "english-spelling");
   assertEquals(card.needsAI, false);
 });
 
@@ -559,7 +572,7 @@ Deno.test("analyzeCard: classifies British gloss cleanup before single-sense upd
   const card = await analyzeCard(note, entriesById(word));
 
   assertEquals(card.verdict, "routine");
-  assertEquals(card.reason, "redundant-british-glosses");
+  assertEquals(card.reason, "english-spelling");
   assertEquals(card.needsAI, false);
 });
 
@@ -580,7 +593,7 @@ Deno.test("analyzeCard: classifies British gloss cleanup outside targeted senses
   const card = await analyzeCard(note, entriesById(word));
 
   assertEquals(card.verdict, "routine");
-  assertEquals(card.reason, "redundant-british-glosses");
+  assertEquals(card.reason, "english-spelling");
   assertEquals(card.needsAI, false);
 });
 
@@ -599,7 +612,7 @@ Deno.test("analyzeCard: routine for an all-senses British gloss cleanup", async 
   const card = await analyzeCard(note, entriesById(word));
 
   assertEquals(card.verdict, "routine");
-  assertEquals(card.reason, "redundant-british-glosses");
+  assertEquals(card.reason, "english-spelling");
   assertEquals(card.needsAI, false);
 });
 
@@ -645,7 +658,7 @@ Deno.test("analyzeCard: groups parenthetical cleanup on cards with earlier Briti
   const note = makeNote({ key: "言葉 | 1000000:1", dictionary });
   const card = await analyzeCard(note, entriesById(word));
   assertEquals(card.verdict, "routine");
-  assertEquals(card.reason, "redundant-british-glosses");
+  assertEquals(card.reason, "english-spelling");
   assertEquals(card.needsAI, false);
 });
 

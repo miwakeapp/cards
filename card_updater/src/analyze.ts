@@ -3,11 +3,11 @@
  * attention its update needs.
  */
 
-import type { JMdictGloss, JMdictWord } from "@scriptin/jmdict-simplified-types";
+import type { JMdictWord } from "@scriptin/jmdict-simplified-types";
 import { jmdictAlternativesForCardFront, jmdictUsagesForSpelling } from "card_creator/jmdict";
 import { renderDictionaryField, splitDictionaryField } from "card_model/dictionary";
 import { findAllEntriesBySpelling, type SpellingIndex } from "card_resolution";
-import { filterRedundantBritishEnglishGlosses, renderEntry } from "jmdict_to_html";
+import { normalizeEnglishGlosses, renderEntry } from "jmdict_to_html";
 import type { MiwakeNoteSnapshot } from "./anki.ts";
 import {
   alignSenses,
@@ -322,6 +322,19 @@ async function analyzeCurrentEntry(
     needsAI: false,
   };
 
+  // A change in English spelling alone doesn't affect sense selection or hints.
+  if (
+    dictionaryChanged && !multiEntry && base.proposedKey === null && proposedReading === null &&
+    isOnlyEnglishSpellingChange(oldParsed, newParsed)
+  ) {
+    return {
+      ...base,
+      verdict: "routine",
+      reason: "english-spelling",
+      detail: "Only English spelling changed in the dictionary entry.",
+    };
+  }
+
   // A single sense in this entry settles the Key, but an existing Hint may still
   // distinguish a different entry with the same spelling.
   const needsSelection = latestWord.sense.length > 1 && base.proposedKey !== null;
@@ -432,18 +445,6 @@ async function analyzeCurrentEntry(
     };
   }
 
-  if (
-    !multiEntry &&
-    isOnlySpellingVariantRemoval(oldParsed, newParsed, latestWord)
-  ) {
-    return {
-      ...base,
-      verdict: "routine",
-      reason: "redundant-british-glosses",
-      detail: "Only redundant English spelling variants were removed from the dictionary entry.",
-    };
-  }
-
   if (!multiEntry && oldParsed.senses.length === 1 && newParsed.senses.length === 1) {
     return {
       ...base,
@@ -544,41 +545,36 @@ async function analyzeCurrentEntry(
   };
 }
 
-function isOnlySpellingVariantRemoval(
-  before: ParsedEntry,
-  after: ParsedEntry,
-  currentWord: JMdictWord,
-): boolean {
+function isOnlyEnglishSpellingChange(before: ParsedEntry, after: ParsedEntry): boolean {
   if (
     !sameStrings(before.kanjiForms, after.kanjiForms) ||
     !sameStrings(before.kanaForms, after.kanaForms) ||
     before.sharedText !== after.sharedText ||
-    before.senses.length !== after.senses.length ||
-    after.senses.length !== currentWord.sense.length
+    before.senses.length !== after.senses.length
   ) {
     return false;
   }
 
-  let removed = false;
+  let changed = false;
   for (let i = 0; i < before.senses.length; ++i) {
     const beforeSense = before.senses[i];
     const afterSense = after.senses[i];
     if (beforeSense.text === afterSense.text) {
       continue;
     }
+    // Cards use the English edition of JMDict. Stored glosses may already omit some variants.
+    const normalized = normalizeEnglishGlosses(
+      beforeSense.glosses.map((text) => ({ text, lang: "eng", type: null, gender: null })),
+    );
     if (
-      senseTextWithGlosses(beforeSense, afterSense.glosses) !== afterSense.text ||
-      !areOnlySpellingVariantsRemoved(
-        beforeSense.glosses,
-        afterSense.glosses,
-        currentWord.sense[i].gloss,
-      )
+      !sameStrings(normalized.map((gloss) => gloss.text), afterSense.glosses) ||
+      senseTextWithGlosses(beforeSense, afterSense.glosses) !== afterSense.text
     ) {
       return false;
     }
-    removed = true;
+    changed = true;
   }
-  return removed;
+  return changed;
 }
 
 function senseTextWithGlosses(sense: ParsedSense, glosses: readonly string[]) {
@@ -589,24 +585,6 @@ function senseTextWithGlosses(sense: ParsedSense, glosses: readonly string[]) {
   }
   return sense.text.slice(0, glossStart) + glosses.join("; ") +
     sense.text.slice(glossStart + oldGlossText.length);
-}
-
-function areOnlySpellingVariantsRemoved(
-  before: readonly string[],
-  after: readonly string[],
-  currentGlosses: JMdictGloss[],
-): boolean {
-  // Stored cards may already omit separate British glosses from an earlier rendering.
-  const storedGlosses: JMdictGloss[] = [];
-  for (const text of before) {
-    const gloss = currentGlosses.find((candidate) => candidate.text === text);
-    if (gloss === undefined) {
-      return false;
-    }
-    storedGlosses.push(gloss);
-  }
-  const filtered = filterRedundantBritishEnglishGlosses(storedGlosses).map((gloss) => gloss.text);
-  return !sameStrings(before, after) && sameStrings(after, filtered);
 }
 
 function sameStrings(first: readonly string[], second: readonly string[]): boolean {

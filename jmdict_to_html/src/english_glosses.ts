@@ -8,8 +8,8 @@ import { toGB, toUS } from "en-spelling";
  */
 export type JMdictGloss = ExternalJMdictGloss;
 
-/** Removes redundant English spelling variants in parentheses and separate same-sense glosses. */
-export function filterRedundantBritishEnglishGlosses(glosses: JMdictGloss[]): JMdictGloss[] {
+/** Removes redundant variants within a sense and converts English glosses to US spelling. */
+export function normalizeEnglishGlosses(glosses: JMdictGloss[]): JMdictGloss[] {
   glosses = glosses.map((gloss) => {
     if (gloss.lang !== "eng") {
       return gloss;
@@ -20,7 +20,15 @@ export function filterRedundantBritishEnglishGlosses(glosses: JMdictGloss[]): JM
   const redundant = redundantVariants(
     glosses.filter((gloss) => gloss.lang === "eng").map((gloss) => gloss.text),
   );
-  return glosses.filter((gloss) => gloss.lang !== "eng" || !redundant.has(gloss.text));
+  // Prefer an existing US gloss before converting the rest. Leave names like "Louvre" alone.
+  return glosses.filter((gloss) => gloss.lang !== "eng" || !redundant.has(gloss.text))
+    .map((gloss) => {
+      if (gloss.lang !== "eng") {
+        return gloss;
+      }
+      const text = toUS(gloss.text, { lowercaseOnly: true });
+      return text === gloss.text ? gloss : { ...gloss, text };
+    });
 }
 
 function redundantVariants(texts: string[]): Set<string> {
