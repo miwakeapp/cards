@@ -23,10 +23,21 @@ export function filterRedundantBritishEnglishGlosses(glosses: JMdictGloss[]): JM
   return glosses.filter((gloss) => gloss.lang !== "eng" || !redundant.has(gloss.text));
 }
 
-// Prefer a spelling shared by both dialects (ax → axe), otherwise the American
-// spelling (colour → color). Only drop a variant if this spelling is present.
-function preferredSpelling(text: string): string {
-  return toUS(toGB(text));
+function redundantVariants(texts: string[]): Set<string> {
+  const variants = new Set(texts);
+  const redundant = new Set<string>();
+  for (const text of variants) {
+    const us = toUS(text);
+    if (us !== text && variants.has(us)) {
+      redundant.add(text);
+    }
+    // Both "axe" and "ax" are valid in the US. Only `toGB` distinguishes them.
+    const gb = toGB(text);
+    if (gb !== text && variants.has(gb)) {
+      redundant.add(gb);
+    }
+  }
+  return redundant;
 }
 
 function removeParentheticalVariants(text: string): string {
@@ -36,30 +47,29 @@ function removeParentheticalVariants(text: string): string {
     result += text.slice(lastIndex, match.index);
     lastIndex = match.index + match[0].length;
     const variant = match[1];
-    const preferred = preferredSpelling(variant);
-    const start = result.length - preferred.length;
-    // Match a complete adjacent word or phrase, not a suffix inside another word.
-    // Explanatory lists and qualifiers must not be treated as spelling aliases.
-    const redundant = /^[A-Za-z]+(?:[ '-][A-Za-z]+)*$/u.test(variant) &&
-      preferred !== variant && result.endsWith(preferred) &&
-      (start === 0 || !/[\p{L}\p{M}\p{N}_'’-]/u.test(result[start - 1])) &&
-      !/[\p{L}\p{M}\p{N}_]/u.test(text[lastIndex] ?? "");
-    if (!redundant) {
-      const items = variant.split(/,\s*/u);
-      const redundantItems = redundantVariants(items);
-      result += redundantItems.size === 0
-        ? match[0]
-        : match[0].replace(variant, () =>
-          items.filter((item) => !redundantItems.has(item)).join(", "));
+    if (
+      /^[A-Za-z]+(?:[ '-][A-Za-z]+)*$/u.test(variant) &&
+      !/[\p{L}\p{M}\p{N}_]/u.test(text[lastIndex] ?? "")
+    ) {
+      // Compare the same number of complete words immediately before the parentheses.
+      const words = result.match(/[\p{L}\p{M}\p{N}_'’-]+/gu) ?? [];
+      const previous = words.slice(-variant.split(" ").length).join(" ");
+      if (result.endsWith(previous)) {
+        const redundant = redundantVariants([previous, variant]);
+        if (redundant.has(previous)) {
+          result = result.slice(0, -previous.length) + variant;
+          continue;
+        }
+        if (redundant.has(variant)) {
+          continue;
+        }
+      }
     }
+    const items = variant.split(/,\s*/u);
+    const redundant = redundantVariants(items);
+    result += redundant.size === 0
+      ? match[0]
+      : match[0].replace(variant, () => items.filter((item) => !redundant.has(item)).join(", "));
   }
   return result + text.slice(lastIndex);
-}
-
-function redundantVariants(texts: string[]): Set<string> {
-  const variants = new Set(texts);
-  return new Set(texts.filter((text) => {
-    const preferred = preferredSpelling(text);
-    return preferred !== text && variants.has(preferred);
-  }));
 }

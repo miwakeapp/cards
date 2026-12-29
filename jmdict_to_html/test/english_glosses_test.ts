@@ -52,12 +52,12 @@ Deno.test("filterRedundantBritishEnglishGlosses requires an exact same-language 
   assertEquals(filterRedundantBritishEnglishGlosses(glosses), glosses);
 });
 
-Deno.test("filterRedundantBritishEnglishGlosses prefers spellings shared by both dialects", () => {
+Deno.test("filterRedundantBritishEnglishGlosses prefers the more distinctly American spelling", () => {
   const glosses = ["axe", "ax", "hatchet", "esthetics", "aesthetics"].map((text) => gloss(text));
   assertEquals(filterRedundantBritishEnglishGlosses(glosses), [
-    gloss("axe"),
+    gloss("ax"),
     gloss("hatchet"),
-    gloss("aesthetics"),
+    gloss("esthetics"),
   ]);
 });
 
@@ -66,7 +66,10 @@ Deno.test("filterRedundantBritishEnglishGlosses removes adjacent parenthetical s
     ["laborer (labourer)", "laborer"],
     ["casual laborer (labourer)", "casual laborer"],
     ["to make out a check (cheque)", "to make out a check"],
-    ["stone axe (ax)", "stone axe"],
+    ["stone axe (ax)", "stone ax"],
+    ["stone ax (axe)", "stone ax"],
+    ["colour (color)", "color"],
+    ["to write a cheque (check)", "to write a check"],
     ["inner center (centre)", "inner center"],
     ["imprisonment with hard labor (hard labour)", "imprisonment with hard labor"],
     ["to grow dull in color (colour)", "to grow dull in color"],
@@ -94,7 +97,6 @@ Deno.test("filterRedundantBritishEnglishGlosses preserves explanations and nonad
     "watercolor (colour)",
     "color (colour)ful",
     "colour (colour)",
-    "colour (color)",
     "color (color)",
   ].map((text) => gloss(text));
   input.push({ ...gloss("laborer (labourer)", "ger"), type: "literal" });
@@ -106,7 +108,7 @@ Deno.test("filterRedundantBritishEnglishGlosses preserves explanations and nonad
 Deno.test("filterRedundantBritishEnglishGlosses removes exact duplicates in parenthetical lists", () => {
   const cases = [
     ["orange (color, colour)", "orange (color)"],
-    ["tool (ax, axe, hatchet)", "tool (axe, hatchet)"],
+    ["tool (ax, axe, hatchet)", "tool (ax, hatchet)"],
     ["orange (colour, color)", "orange (color)"],
     ["orange (color,colour)", "orange (color)"],
     ["orange(color,colour)", "orange(color)"],

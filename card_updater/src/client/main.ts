@@ -36,7 +36,7 @@ const REASON_LABELS: Record<string, { title: string; explain?: string }> = {
   "redundant-british-glosses": {
     title: "Redundant English spellings removed",
     explain:
-      "Each removed spelling has a counterpart in the same sense, in the same parenthetical list, or immediately before the parentheses. Spellings shared by both dialects are preferred, then American spellings.",
+      "Only the more distinctly American spelling is kept when variants appear as separate glosses in the same sense, side by side in a parenthetical list, or one after the other as in “flat tyre (tire)”.",
   },
   "single-sense": {
     title: "Single-sense entries, wording updated",
