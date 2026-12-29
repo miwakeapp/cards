@@ -33,10 +33,9 @@ const expandedRows = new Set<number>();
 const undoStack: Array<Array<{ noteId: number; previous: DecisionDraft | null }>> = [];
 
 const REASON_LABELS: Record<string, { title: string; explain?: string }> = {
-  "redundant-british-glosses": {
-    title: "Redundant English spellings removed",
-    explain:
-      "Only the more distinctly American spelling is kept when variants appear as separate glosses in the same sense, side by side in a parenthetical list, or one after the other as in “flat tyre (tire)”.",
+  "english-spelling": {
+    title: "American English spelling",
+    explain: "English glosses use American spelling and omit redundant spelling variants.",
   },
   "single-sense": {
     title: "Single-sense entries, wording updated",
@@ -145,7 +144,7 @@ const REASON_LABELS: Record<string, { title: string; explain?: string }> = {
 };
 
 const ROUTINE_GROUP_ORDER: string[] = [
-  "redundant-british-glosses",
+  "english-spelling",
   "single-sense",
   "only-applicable-sense",
   "targets-intact",
